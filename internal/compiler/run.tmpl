@@ -1,0 +1,52 @@
+func (m *Model) Run(ctx context.Context, s *Scratch, ids, mask []int64, n int) ([]float32, error) {
+	if n < 1 || n > maxLength || len(ids) != len(mask) || len(ids) == 0 || len(ids)%n != 0 || len(ids)/n > maxBatch {
+		return nil, errors.New("invalid input shape")
+	}
+	spans, total := layout(mask, n)
+	r := (total + 3) / 4 * 4 * width
+	buf := s.space(r)
+	x, z, y, q, g := buf[:r], buf[r:2*r], buf[2*r:3*r], buf[3*r:3*r+expansion*r], buf[3*r+expansion*r:]
+	pos := 0
+	for i, id := range ids {
+		if id < 0 || id >= vocabulary || mask[i] < 0 || mask[i] > 1 {
+			return nil, errors.New("invalid token or mask")
+		}
+		if i%n < spans[i/n] {
+			m.lookup(x[pos:pos+width], int(id), i%n)
+			pos += width
+		}
+	}
+	m.normalize(x)
+	for i := range m.layers {
+		if err := m.layers[i].apply(ctx, mask, n, spans, {{if .Search}}false{{else}}i == len(m.layers)-1{{end}}, x, z, y, q, g); err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+{{if .Search}}return pool(x, spans, mask, n){{else}}
+	batch := len(spans)
+	for i := range batch {
+		norm(x[i*256:i*256+256], m.end, z[i*256:])
+	}
+	dense(z[:(batch+3)/4*4*256], m.head, nil, y)
+	for i := 0; i < batch*256; i += lanes {
+		fastGelu(loadVec(y[i:])).Store(y[i:])
+	}
+	norm(y[:batch*width], m.hn, z)
+	out := make([]float32, batch)
+	for i := range out {
+		var sum float32
+		for j, v := range m.class {
+			sum += v * z[i*256+j]
+		}
+		out[i] = sum + m.bias[0]
+		if !finite(out[i]) {
+			return nil, errors.New("nonfinite output")
+		}
+	}
+	return out, ctx.Err()
+{{end}}
+
+}

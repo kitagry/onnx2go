@@ -1,6 +1,32 @@
 # onnx2go
 
-Generate packed weights and Go SIMD inference code for two fixed ONNX encoders. Each binary uses pure Go tokenization and inference. It needs only its generated weights and the original tokenizer at runtime.
+Compile an ONNX graph into a standalone Go 1.27 module and a separate weight file. Generation and inference use Go only. Supply a new output directory for each model. The compiler reads the whole model into memory. Only use trusted models with inline tensor data.
+
+```sh
+go test ./...
+go build -o onnx2go ./cmd/onnx2go
+./onnx2go generate model.onnx --output ./model
+```
+
+## Matrix graphs
+
+For default-domain opsets 11–18, the generated `model` package supports FP32 matrices, MatMul, Add, Mul, Relu, initializers and tensor-valued Constant nodes. Add and Mul accept equal shapes or a matching row bias (vector or one row). Dimensions must be positive integers or named symbols. Shared symbols must match across inputs. MatMul requires matching inner dimensions at compile time. Other broadcasts, anonymous dimensions, unused nodes, sparse tensors and external data are unsupported.
+
+The compiler folds constants, fuses single-use operations with Relu and reuses buffers after the last consumer. For a graph with input `x`, use row-major data and read the result by ONNX output name.
+
+```go
+m, err := model.Load("weights.bin")
+if err != nil {
+    return err
+}
+outputs, err := m.Run(map[string]model.Tensor{
+    "x": {Rows: 1, Cols: 2, Data: []float32{1, 2}},
+})
+```
+
+## Encoders
+
+Two additional graph patterns generate SIMD command-line programs. The compiler matches data flow, attributes, parameter shapes and shape-building expressions. It accepts reordered nodes and changed finite FP32 parameters. It requires the original input signatures, dynamic batch and sequence dimensions, layer structures, widths and tokenizer files. The rotary classifier uses opset 14 with Microsoft FastGelu 1. The absolute-position encoder uses opset 11. Their internal operators are only supported within these patterns.
 
 ## Inputs
 
@@ -11,22 +37,19 @@ Supply the original files from the indicated revision and export the correspondi
 | hotchpotch/japanese-reranker-xsmall-v2 | `de99fd2f16c7b5df1df1bcc1d9ad2c16d88ce93a` | `MODEL` | `TOKENIZER` |
 | intfloat/multilingual-e5-small | `614241f622f53c4eeff9890bdc4f31cfecc418b3` | `E5_MODEL` | `E5_TOKENIZER` |
 
-Generation uses Python 3.14 with ONNX 1.24.0 and NumPy 2.6.0, plus gofmt. Use Go 1.27 and an amd64 CPU supporting v3 or v4. Run from the repository root.
+Export absolute paths. Use an amd64 CPU supporting v3 or v4. Set `GOAMD64=v4` only on supported CPUs.
 
 ```sh
 export CGO_ENABLED=0 GOEXPERIMENT=simd GOAMD64=v3
 ```
 
-The generator rejects external tensor data, analyzes graph connections, normalization, attention and projections, then checks the file revision. The intermediate representation drives weight packing, layer binding and kernel generation. The two sets of generated files can coexist. Use `GOAMD64=v4` only on supported CPUs.
-
 ## Rerank
 
 ```sh
-python generate.py "$MODEL"
-go test ./...
-go build -buildvcs=false -trimpath -o out/rerank .
+./onnx2go generate "$MODEL" --output ./rank
+(cd rank && go build -buildvcs=false -trimpath -o rerank .)
 echo '{"Query":"first","Docs":["first","second"]}' |
-  out/rerank -tokenizer "$TOKENIZER" -weights out/model.bin
+  rank/rerank -tokenizer "$TOKENIZER" -weights rank/out/model.bin
 ```
 
 The ten-layer reranker truncates pairs to 256 tokens. `Logits` and sigmoid `Scores` follow input order. `Order` contains zero-based document indices sorted by descending logit with stable ties.
@@ -34,11 +57,10 @@ The ten-layer reranker truncates pairs to 256 tokens. `Logits` and sigmoid `Scor
 ## Search
 
 ```sh
-python generate.py "$E5_MODEL"
-go test -tags e5 ./...
-go build -tags e5 -buildvcs=false -trimpath -o out/search .
+./onnx2go generate "$E5_MODEL" --output ./search
+(cd search && go build -buildvcs=false -trimpath -o search .)
 request='{"Query":"rain","Docs":["snow","indoor activities","rain gear"]}'
-echo "$request" | out/search -tokenizer "$E5_TOKENIZER" -weights out/e5.bin
+echo "$request" | search/search -tokenizer "$E5_TOKENIZER" -weights search/out/e5.bin
 ```
 
 Pass raw strings. The E5 binary adds `query: ` and `passage: `, truncates each sequence to 512 tokens including special tokens, and right-pads with tokenizer ID 1. It uses token type 0 and all twelve layers. After masked mean pooling and L2 normalization, `Embeddings` contains the 384-component query vector followed by the document vectors. `Scores` are unscaled cosine similarities in document order. `Order` sorts document indices by descending score with stable ties. All-zero attention masks are rejected.
@@ -46,20 +68,21 @@ Pass raw strings. The E5 binary adds `query: ` and `passage: `, truncates each s
 To rerank the top two results with both binaries and jq, use the same request. The second order indexes the shortlist.
 
 ```sh
-echo "$request" | out/search -tokenizer "$E5_TOKENIZER" -weights out/e5.bin |
+echo "$request" | search/search -tokenizer "$E5_TOKENIZER" -weights search/out/e5.bin |
   jq --argjson q "$request" '{Query:$q.Query, Docs:[.Order[:2][] as $i | $q.Docs[$i]]}' |
-  out/rerank -tokenizer "$TOKENIZER" -weights out/model.bin
+  rank/rerank -tokenizer "$TOKENIZER" -weights rank/out/model.bin
 ```
 
 ## Verification
 
-For independent checks install tokenizers 0.21.4 and onnxruntime 1.32.0 for `python`. With both models generated, run the following for each supported CPU target.
-
 ```sh
-python -m unittest test_graph
-REFERENCE=1 go test -count=1 -v ./...
-REFERENCE=1 go test -tags e5 -count=1 -v ./...
+cp main_test.go regression_test.go reference.py rank/
+cp e5_test.go reference.py search/
+(cd rank && go test -buildvcs=false -tags integration -v .)
+(cd search && go test -buildvcs=false -tags integration,e5 -v .)
 ```
+
+Set `VALIDATION` to a directory containing paired reranker inputs and baseline results (`pairs.json`, `baseline.csv`) for the optional 214-pair regression. For independent comparisons only, install tokenizers 0.21.4, NumPy and onnxruntime 1.32.0 for Python and export `REFERENCE=1`. Run the tests above with each supported CPU target.
 
 Set `E5_REQUEST` to a JSON request file to include your own E5 batch. Tests require exact token IDs, masks and E5 ranks. Each logit, normalized component and similarity must be finite and within `1e-5 + 1e-4 * abs(reference)` of the optimized ONNX Runtime reference.
 
@@ -67,11 +90,12 @@ For E5 timings use one logical CPU and one Go scheduler thread. Run the load ben
 
 ```sh
 export GOMAXPROCS=1
-go test -tags e5 -c -o out/search.test .
+cd search
+go test -buildvcs=false -tags integration,e5 -c -o out/search.test .
 out/search.test -test.run '^$' -test.bench '^BenchmarkLoad$' -test.benchtime=1x
 out/search.test -test.run '^$' -test.bench '^BenchmarkE5$' -test.benchtime=3x -test.count=5
 ```
 
 ## Limits
 
-Use 1 to 10 documents. Input is tokenized before truncation. The tokenizer supports the pinned vocabularies and normalization tables. E5 uses short byte-prefix matches in its precompiled map. Complex grapheme clusters may differ from the reference tokenizer. These fixed graphs and FP32 kernels do not guarantee exact agreement. One of 200 reranker evaluation pairs exceeded the absolute logit error limit of 0.01 against the original model in both Go and ONNX Runtime.
+Use 1 to 10 documents. Input is tokenized before truncation. The tokenizer supports the pinned vocabularies and normalization tables. E5 uses short byte-prefix matches in its precompiled map. Complex grapheme clusters may differ from the reference tokenizer. These fixed graphs and FP32 kernels do not guarantee exact agreement. One of 214 evaluated pairs exceeded an absolute logit difference of 0.01 against the original model.

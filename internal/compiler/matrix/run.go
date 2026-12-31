@@ -1,0 +1,117 @@
+package matrix
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+)
+
+type Tensor struct {
+	Rows, Cols int
+	Data       []float32
+}
+type Step struct {
+	Op, A, B, Out string
+	Relu          bool
+	Slot          int
+}
+type Program struct {
+	Inputs    map[string][]string
+	Constants map[string]Tensor
+	Outputs   []string
+	Steps     []Step
+	Slots     int
+}
+
+func (s Step) Apply(a, b Tensor, buf []float32) (Tensor, error) {
+	r, c := a.Rows, a.Cols
+	if s.Op == "MatMul" {
+		c = b.Cols
+	} else if s.B != "" {
+		r = max(r, b.Rows)
+	}
+	if r > math.MaxInt/4/c {
+		return Tensor{}, fmt.Errorf("shape overflow at %q", s.Out)
+	}
+	n := r * c
+	if cap(buf) < n {
+		buf = make([]float32, n)
+	}
+	y := buf[:n]
+	for i := range y {
+		var v float32
+		switch s.Op {
+		case "MatMul":
+			for k, x := range a.Data[i/c*a.Cols:][:a.Cols] {
+				v += x * b.Data[k*c+i%c]
+			}
+		case "Add":
+			v = a.Data[i%len(a.Data)] + b.Data[i%len(b.Data)]
+		case "Mul":
+			v = a.Data[i%len(a.Data)] * b.Data[i%len(b.Data)]
+		case "Relu":
+			v = a.Data[i]
+		}
+		if !finite(v) {
+			return Tensor{}, fmt.Errorf("nonfinite output at %q", s.Out)
+		}
+		if s.Relu || s.Op == "Relu" {
+			v = max(v, 0)
+		}
+		y[i] = v
+	}
+	return Tensor{r, c, y}, nil
+}
+func finite(x float32) bool { return math.Float32bits(x)&0x7f800000 != 0x7f800000 }
+func (p Program) Run(inputs map[string]Tensor) (map[string]Tensor, error) {
+	if len(inputs) != len(p.Inputs) {
+		return nil, fmt.Errorf("expected %d inputs", len(p.Inputs))
+	}
+	values := map[string]Tensor{}
+	for k, v := range p.Constants {
+		values[k] = v
+	}
+	symbols := map[string]int{}
+	for k, dims := range p.Inputs {
+		t := inputs[k]
+		if t.Rows <= 0 || t.Cols <= 0 || len(t.Data)%t.Cols != 0 || len(t.Data)/t.Cols != t.Rows {
+			return nil, fmt.Errorf("invalid input %q", k)
+		}
+		for i, size := range []int{t.Rows, t.Cols} {
+			d := dims[i]
+			expected, err := strconv.Atoi(d)
+			if err != nil {
+				expected = symbols[d]
+				symbols[d] = size
+			}
+			if expected != 0 && size != expected {
+				return nil, fmt.Errorf("dimension %q of %q: got %d, expected %d", d, k, size, expected)
+			}
+		}
+		for _, x := range t.Data {
+			if !finite(x) {
+				return nil, fmt.Errorf("nonfinite input %q", k)
+			}
+		}
+		values[k] = t
+	}
+	slots := make([][]float32, p.Slots)
+	for _, s := range p.Steps {
+		y, e := s.Apply(values[s.A], values[s.B], slots[s.Slot])
+		if e != nil {
+			return nil, e
+		}
+		values[s.Out] = y
+		slots[s.Slot] = y.Data
+	}
+	out := map[string]Tensor{}
+	for _, k := range p.Outputs {
+		t := values[k]
+		if _, ok := p.Constants[k]; ok {
+			t.Data = slices.Clone(t.Data)
+		}
+		out[k] = t
+	}
+	return out, nil
+}
