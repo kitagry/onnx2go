@@ -1,4 +1,4 @@
-//go:build e5 && goexperiment.simd && amd64.v3
+//go:build integration && e5 && goexperiment.simd && amd64.v3
 
 package main
 

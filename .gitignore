@@ -8,3 +8,7 @@
 *.json
 __pycache__/
 .venv/
+
+/model/
+/rank/
+/search/

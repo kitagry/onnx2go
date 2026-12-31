@@ -1,0 +1,200 @@
+package compiler
+
+import (
+	"encoding/binary"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+)
+
+type Plan struct {
+	Inputs, Outputs []string
+	Shapes          map[string][]string
+	Constants       map[string]*Tensor
+	Nodes           []*Node
+	Encoder         *Encoder
+}
+type invalid string
+
+func check(ok bool, format string, args ...any) {
+	if !ok {
+		panic(invalid(fmt.Sprintf(format, args...)))
+	}
+}
+func dimensions(v *Value) []string {
+	check(v.Type != nil && v.Type.Tensor != nil && v.Type.Tensor.Shape != nil, "missing shape for %q", v.Name)
+	var shape []string
+	for _, d := range v.Type.Tensor.Shape.Dims {
+		if d.Size != nil {
+			check(*d.Size > 0 && d.Symbol == "", "invalid dimension for %q", v.Name)
+			shape = append(shape, strconv.FormatInt(*d.Size, 10))
+		} else {
+			_, err := strconv.Atoi(d.Symbol)
+			check(d.Symbol != "" && err != nil, "invalid dimension for %q", v.Name)
+			shape = append(shape, d.Symbol)
+		}
+	}
+	return shape
+}
+
+func validateTensor(t *Tensor) []string {
+	check(t.Location == 0 && len(t.External) == 0, "external tensor %q", t.Name)
+	check(t.Kind == 1 || t.Kind == 7, "unsupported tensor type %d", t.Kind)
+	var shape []string
+	size := 1
+	for _, d := range t.Dims {
+		check(d > 0 && d <= int64(math.MaxInt/8/size), "invalid dimension for %q", t.Name)
+		size *= int(d)
+		shape = append(shape, strconv.FormatInt(d, 10))
+	}
+	if t.Kind == 7 {
+		check(len(t.Floats) == 0 && (len(t.Raw) == 8*size && len(t.Ints) == 0 || len(t.Raw) == 0 && len(t.Ints) == size), "invalid int64 data %q", t.Name)
+	} else {
+		check(len(t.Ints) == 0 && (len(t.Raw) == 4*size && len(t.Floats) == 0 || len(t.Raw) == 0 && len(t.Floats) == size), "invalid FP32 data %q", t.Name)
+		for i := range size {
+			check(math.Float32bits(t.float(i))&0x7f800000 != 0x7f800000, "nonfinite tensor %q", t.Name)
+		}
+	}
+	return shape
+}
+func (t *Tensor) float(i int) float32 {
+	if len(t.Raw) > 0 {
+		return math.Float32frombits(binary.LittleEndian.Uint32(t.Raw[4*i:]))
+	}
+	return t.Floats[i]
+}
+func (t *Tensor) integer(i int) int64 {
+	if len(t.Raw) > 0 {
+		return int64(binary.LittleEndian.Uint64(t.Raw[8*i:]))
+	}
+	return t.Ints[i]
+}
+
+func Analyze(m *Model) (plan *Plan, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			if msg, ok := v.(invalid); ok {
+				plan = nil
+				err = fmt.Errorf("%s", msg)
+			} else {
+				panic(v)
+			}
+		}
+	}()
+	check(m != nil && m.Graph != nil && len(m.Functions) == 0, "expected graph without functions")
+	g := m.Graph
+	check(len(g.Sparse) == 0 && len(g.Outputs) > 0, "unsupported sparse graph or missing output")
+	sets := map[string]int64{}
+	for _, s := range m.Sets {
+		check(sets[s.Domain] == 0 && s.Version > 0, "invalid opset %q", s.Domain)
+		sets[s.Domain] = s.Version
+	}
+	check(sets[""] >= 11 && sets[""] <= 18, "unsupported opset %d", sets[""])
+	p := &Plan{Shapes: map[string][]string{}, Constants: map[string]*Tensor{}}
+	source := map[string]*Node{}
+	define := func(key string, n *Node) {
+		_, exists := source[key]
+		check(key != "" && !exists, "empty or duplicate value %q", key)
+		source[key] = n
+	}
+	for _, v := range g.Inputs {
+		define(v.Name, nil)
+		p.Inputs = append(p.Inputs, v.Name)
+		p.Shapes[v.Name] = dimensions(v)
+	}
+	for _, t := range g.Weights {
+		p.Shapes[t.Name] = validateTensor(t)
+		define(t.Name, nil)
+		p.Constants[t.Name] = t
+	}
+	for i, n := range g.Nodes {
+		check(len(n.Out) > 0, "node %d %s missing output", i, n.Op)
+		for _, k := range n.Out {
+			define(k, n)
+		}
+		if n.Domain == "" && n.Op == "Constant" {
+			check(len(n.In) == 0 && len(n.Out) == 1 && len(n.Attr) == 1 && n.Attr[0].Name == "value" && n.Attr[0].Kind == 4 && n.Attr[0].T != nil, "invalid Constant at node %d", i)
+			t := n.Attr[0].T
+			p.Shapes[n.Out[0]] = validateTensor(t)
+			p.Constants[n.Out[0]] = t
+		}
+	}
+	seen := map[*Node]int{}
+	var visit func(string)
+	visit = func(k string) {
+		n, ok := source[k]
+		check(ok, "missing value %q", k)
+		if n == nil || seen[n] == 2 {
+			return
+		}
+		check(seen[n] == 0, "cycle at %q", k)
+		seen[n] = 1
+		for _, x := range n.In {
+			visit(x)
+		}
+		seen[n] = 2
+		if p.Constants[k] == nil {
+			p.Nodes = append(p.Nodes, n)
+		}
+	}
+	for _, v := range g.Outputs {
+		check(!slices.Contains(p.Outputs, v.Name), "duplicate output")
+		visit(v.Name)
+		p.Outputs = append(p.Outputs, v.Name)
+	}
+	check(len(seen) == len(g.Nodes), "unreachable node")
+	if len(g.Inputs) > 0 && g.Inputs[0].Type.Tensor.Kind == 7 {
+		p.Encoder = matchEncoder(p, source, g, sets)
+	} else {
+		for _, v := range g.Inputs {
+			check(v.Type.Tensor.Kind == 1 && len(p.Shapes[v.Name]) == 2, "expected FP32 matrix %q", v.Name)
+		}
+		for k, t := range p.Constants {
+			check(t.Kind == 1 && (len(t.Dims) == 1 || len(t.Dims) == 2), "expected FP32 vector or matrix %q", k)
+		}
+		for i, n := range p.Nodes {
+			op, ok := operators[n.Op]
+			check(ok && n.Domain == "" && len(n.Attr) == 0 && len(n.In) == op.arity && len(n.Out) == 1, "node %d %s::%s (%q): unsupported operator or signature", i, n.Domain, n.Op, n.Out[0])
+			a := p.Shapes[n.In[0]]
+			b := p.Shapes[n.In[len(n.In)-1]]
+			shape := op.infer(a, b)
+			check(shape != nil, "shape mismatch at %s %q: %v %v", n.Op, n.Out[0], a, b)
+			p.Shapes[n.Out[0]] = shape
+		}
+	}
+	for _, v := range g.Outputs {
+		shape := dimensions(v)
+		check(p.Encoder != nil || len(shape) == 2, "expected matrix output shape for %q", v.Name)
+		check(v.Type.Tensor.Kind == 1 && slices.Equal(shape, p.Shapes[v.Name]), "output shape mismatch %q: %v vs %v", v.Name, shape, p.Shapes[v.Name])
+	}
+	return p, nil
+}
+
+type operator struct {
+	arity int
+	infer func([]string, []string) []string
+}
+
+var operators = map[string]operator{
+	"Add": {2, broadcast}, "Mul": {2, broadcast}, "Relu": {1, func(a, b []string) []string { return a }},
+	"MatMul": {2, func(a, b []string) []string {
+		if len(a) == 2 && len(b) == 2 && a[1] == b[0] {
+			return []string{a[0], b[1]}
+		}
+		return nil
+	}},
+}
+
+func broadcast(a, b []string) []string {
+	if len(a) < len(b) {
+		a, b = b, a
+	}
+	if slices.Equal(a, b) || len(a) == 2 && a[1] == b[len(b)-1] && (len(b) == 1 || b[0] == "1") {
+		return a
+	}
+	if len(a) == 2 && len(b) == 2 && a[0] == "1" && a[1] == b[1] {
+		return b
+	}
+	return nil
+}

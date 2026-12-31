@@ -1,0 +1,149 @@
+package compiler
+
+import (
+	"crypto/sha256"
+	_ "embed"
+	"encoding/binary"
+	"fmt"
+	"math"
+	"strings"
+	"text/template"
+)
+
+//go:embed run.tmpl
+var runTemplate string
+
+type block struct {
+	keys   [3]string
+	packed bool
+}
+type packer struct {
+	tensors map[string]*Tensor
+	data    []byte
+	refs    map[block]string
+}
+
+func (w *packer) ref(pack bool, keys ...string) string {
+	id := block{packed: pack}
+	copy(id.keys[:], keys)
+	if ref, ok := w.refs[id]; ok {
+		return ref
+	}
+	start := len(w.data) / 4
+	first := w.tensors[keys[0]]
+	if !pack && len(keys) == 1 && len(first.Raw) > 0 {
+		w.data = append(w.data, first.Raw...)
+	} else {
+		rows, cols := 1, 1
+		for _, d := range first.Dims {
+			cols *= int(d)
+		}
+		if pack {
+			rows = int(first.Dims[0])
+			cols /= rows
+		}
+		stride := cols
+		if pack {
+			stride = 16
+		}
+		for _, key := range keys {
+			t := w.tensors[key]
+			for j := 0; j < cols; j += stride {
+				for i := range rows {
+					for k := range stride {
+						w.data = binary.LittleEndian.AppendUint32(w.data, math.Float32bits(t.float(i*cols+j+k)))
+					}
+				}
+			}
+		}
+	}
+	ref := fmt.Sprintf("w[%d:%d]", start, len(w.data)/4)
+	w.refs[id] = ref
+	return ref
+}
+func (w *packer) layer(l Layer) string {
+	var fields []string
+	add := func(name string, pack bool, ops ...[]string) {
+		if len(ops[0]) == 0 {
+			return
+		}
+		for j := range ops[0] {
+			keys := []string{}
+			for _, op := range ops {
+				if len(op) > 0 {
+					keys = append(keys, op[j])
+				}
+			}
+			field := name
+			if j > 0 {
+				field += "Bias"
+			}
+			fields = append(fields, field+":"+w.ref(pack && j == 0, keys...))
+		}
+	}
+	add("pre", false, l.Pre)
+	add("q", true, l.QKV[:]...)
+	add("p", true, l.Proj)
+	add("scale", false, l.Scale)
+	add("a", true, l.In)
+	add("b", true, l.Out)
+	if l.Frequency != "" {
+		fields = append(fields, "freq:"+w.ref(false, l.Frequency), fmt.Sprintf("local:%t", l.Local))
+	}
+	return "{" + strings.Join(fields, ",") + "}"
+}
+func encoderFiles(files map[string][]byte, p *Plan) error {
+	enc := p.Encoder
+	w := packer{tensors: p.Constants, refs: map[block]string{}}
+	for _, l := range enc.Layers {
+		if l.Frequency != "" {
+			w.ref(false, l.Frequency)
+		}
+	}
+	fields, layers := []string{}, []string{}
+	for i, k := range enc.Fields {
+		fields = append(fields, w.ref(!enc.Search && i == 3, k))
+	}
+	for _, l := range enc.Layers {
+		layers = append(layers, w.layer(l))
+	}
+	width, head, eps, binaryName := 256, 64, 1e-5, "model.bin"
+	names := []string{"attention", "batch", "main", "model", "token"}
+	if enc.Search {
+		width, head, eps, binaryName = 384, 32, 1e-12, "e5.bin"
+		names = append(names, "e5", "normalize")
+	} else {
+		names = append(names, "gelu", "reranker")
+	}
+	for _, name := range names {
+		data, err := sources.ReadFile("_runtime/" + name + ".go")
+		if err != nil {
+			return err
+		}
+		_, body, _ := strings.Cut(string(data), "package main")
+		files[name+".go"] = []byte("package main" + body)
+	}
+	var plan strings.Builder
+	fmt.Fprintf(&plan, `package main
+ import("context";"errors")
+ const count=%d
+ const checksum="%x"
+ const width=%d
+ const headWidth=%d
+ const epsilon=%g
+ const vocabulary=%d
+ func bind(w []float32)*Model{return &Model{%s,[]layer{%s}}}
+`, len(w.data)/4, sha256.Sum256(w.data), width, head, eps, p.Constants[enc.Fields[0]].Dims[0], strings.Join(fields, ","), strings.Join(layers, ","))
+	tmpl, err := template.New("run").Parse(runTemplate)
+	if err != nil {
+		return err
+	}
+	if err = tmpl.Execute(&plan, enc); err != nil {
+		return err
+	}
+	files["plan_gen.go"] = []byte(plan.String())
+	files["out/"+binaryName] = w.data
+	files["v3_gen.go"] = kernels(width, head, 8, enc.Search)
+	files["v4_gen.go"] = kernels(width, head, 16, enc.Search)
+	return nil
+}

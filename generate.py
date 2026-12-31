@@ -268,6 +268,8 @@ def generate(path):
         for arch in ("v3", "v4"):
             (stage / f"{prefix}{arch}_gen.go").write_text(kernels(arch, ir))
         subprocess.run(["gofmt", "-w", *stage.glob("*.go")], check=True)
+        for src in (Path(__file__).parent / "internal/compiler/_runtime").glob("*.go"):
+            (stage / f"{src.stem}_runtime_gen.go").write_bytes(src.read_bytes())
         publish(stage)
 
 
