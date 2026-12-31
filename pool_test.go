@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -26,9 +28,14 @@ func (c cancelDuringRun) Err() error {
 }
 
 func TestPool(t *testing.T) {
-	weights, tokenizer := "out/model.bin", "TOKENIZER"
-	if _, err := os.Stat("out/e5.bin"); err == nil {
-		weights, tokenizer = "out/e5.bin", "E5_TOKENIZER"
+	files, err := filepath.Glob("out/*.bin")
+	if err != nil || len(files) != 1 {
+		t.Fatal("expected one generated weight file", files, err)
+	}
+	weights := files[0]
+	tokenizer := "TOKENIZER"
+	if name := strings.TrimSuffix(filepath.Base(weights), ".bin"); name != "model" {
+		tokenizer = strings.ToUpper(name) + "_TOKENIZER"
 	}
 	model, err := Load(weights)
 	if err != nil {
