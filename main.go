@@ -11,13 +11,7 @@ import (
 	"os"
 )
 
-type Response struct {
-	Order  []int
-	Logits []float32
-	Scores []float64
-}
-
-func rerank(ctx context.Context, model *Model, tok *Tokenizer, scratch *Scratch, q Request) (Response, error) {
+func predict(ctx context.Context, model *Model, tok *Tokenizer, scratch *Scratch, q Request) (Response, error) {
 	if len(q.Docs) == 0 || len(q.Docs) > 10 {
 		return Response{}, errors.New("expected 1 to 10 documents")
 	}
@@ -32,13 +26,8 @@ func rerank(ctx context.Context, model *Model, tok *Tokenizer, scratch *Scratch,
 	if err != nil {
 		return Response{}, err
 	}
-	scores := make([]float64, len(v))
-	for i, x := range v {
-		scores[i] = Probability(x)
-	}
-	return Response{Rank(v), v, scores}, nil
+	return finish(v), nil
 }
-
 func run() error {
 	vocab := flag.String("tokenizer", "", "tokenizer JSON file")
 	weights := flag.String("weights", "", "generated weight file")
@@ -58,7 +47,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	result, err := rerank(context.Background(), model, tok, new(Scratch), q)
+	result, err := predict(context.Background(), model, tok, new(Scratch), q)
 	if err != nil {
 		return err
 	}
