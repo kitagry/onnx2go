@@ -122,3 +122,17 @@ func TestOptional(t *testing.T){
  if e!=nil||out.Z.Data[0]!=-3{t.Fatal(out,e)}
 }`)
 }
+
+func TestUnusedOptional(t *testing.T) {
+	m := example()
+	m.Sets[0].Version = 15
+	g := m.Graph
+	g.Inputs = append(g.Inputs, &Value{Name: "unused", Type: &Type{Optional: &OptionalType{Elem: g.Inputs[0].Type}}})
+	runGenerated(t, m, `package model
+import "testing"
+func TestAbsent(t *testing.T){
+ m,e:=Load("weights.bin");if e!=nil{t.Fatal(e)}
+ out,e:=m.Run(t.Context(),Input{X:Tensor{1,1,[]float32{2}}})
+ if e!=nil||out.Z.Data[0]!=6{t.Fatal(out,e)}
+}`)
+}

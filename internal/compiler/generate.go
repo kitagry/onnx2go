@@ -155,8 +155,8 @@ func Load(path string)(Program,error){
  if fmt.Sprintf("%%x",sha256.Sum256(raw))!=checksum{return Program{},fmt.Errorf("weight checksum")}
  w:=make([]float32,len(raw)/4)
  for i:=range w{w[i]=math.Float32frombits(binary.LittleEndian.Uint32(raw[i*4:]))}
- return Program{Inputs:%#v,Outputs:%#v,Slots:%d,Constants:map[string]Tensor{
-`, prog.Inputs, prog.Outputs, prog.Slots)
+ return Program{Inputs:%#v,Optional:%#v,Outputs:%#v,Slots:%d,Constants:map[string]Tensor{
+`, prog.Inputs, prog.Optional, prog.Outputs, prog.Slots)
 	for _, k := range slices.Sorted(maps.Keys(prog.Constants)) {
 		t := prog.Constants[k]
 		start := len(data) / 4

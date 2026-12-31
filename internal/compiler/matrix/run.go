@@ -19,6 +19,7 @@ type Step struct {
 }
 type Program struct {
 	Inputs    map[string][]string
+	Optional  map[string]bool
 	Constants map[string]Tensor
 	Outputs   []string
 	Steps     []Step
@@ -81,6 +82,9 @@ func (p Program) run(ctx context.Context, inputs map[string]Tensor) (map[string]
 	symbols := map[string]int{}
 	for k, dims := range p.Inputs {
 		t, ok := inputs[k]
+		if !ok && p.Optional[k] {
+			continue
+		}
 		if !ok {
 			t = p.Constants[k]
 		}
@@ -110,7 +114,11 @@ func (p Program) run(ctx context.Context, inputs map[string]Tensor) (map[string]
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		y, e := s.Apply(values[s.A], values[s.B], slots[s.Slot])
+		a, ok := values[s.A]
+		if !ok {
+			return nil, fmt.Errorf("missing optional value %q", s.A)
+		}
+		y, e := s.Apply(a, values[s.B], slots[s.Slot])
 		if e != nil {
 			return nil, e
 		}

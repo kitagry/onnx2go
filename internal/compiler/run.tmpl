@@ -84,13 +84,13 @@ func (m *Model) execute(ctx context.Context,s *Scratch,ids,mask,types []int64,n 
 		return nil, err
 	}
 {{if .Search}}if raw{
- out := x[:total*width:total*width]
+ out := x[:total*width]
   for _, v := range out {
    if !finite(v) {
     return nil, errors.New("nonfinite output")
    }
   }
-  return out, nil
+  return append([]float32(nil), out...), nil
  }
  return meanPool(x, spans, mask, n){{else}}
 	batch := len(spans)

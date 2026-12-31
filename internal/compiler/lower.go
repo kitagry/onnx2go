@@ -6,7 +6,7 @@ import (
 )
 
 func Lower(p *Plan, optimize bool) (matrix.Program, error) {
-	prog := matrix.Program{Inputs: map[string][]string{}, Constants: map[string]matrix.Tensor{}, Outputs: p.Outputs}
+	prog := matrix.Program{Optional: p.Optional, Inputs: map[string][]string{}, Constants: map[string]matrix.Tensor{}, Outputs: p.Outputs}
 	if p.Encoder != nil {
 		return prog, fmt.Errorf("expected matrix graph")
 	}
