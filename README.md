@@ -73,11 +73,15 @@ echo "$request" | search/search -tokenizer "$E5_TOKENIZER" -weights search/out/e
   rank/rerank -tokenizer "$TOKENIZER" -weights rank/out/model.bin
 ```
 
+## Concurrent encoder requests
+
+In the generated command package, call `NewPool(model, tokenizer, workers)` once and share the pool across goroutines. Each `pool.Predict(ctx, request)` runs in the calling goroutine with exclusive scratch space. The worker count bounds active requests. Each slot retains its largest scratch buffer. Canceling the context interrupts a wait or stops inference at the next cancellation check.
+
 ## Verification
 
 ```sh
-cp main_test.go regression_test.go reference.py rank/
-cp e5_test.go reference.py search/
+cp main_test.go regression_test.go pool_test.go reference.py rank/
+cp e5_test.go pool_test.go reference.py search/
 (cd rank && go test -buildvcs=false -tags integration -v .)
 (cd search && go test -buildvcs=false -tags integration,e5 -v .)
 ```

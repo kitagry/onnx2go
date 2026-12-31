@@ -1,0 +1,132 @@
+//go:build integration && goexperiment.simd && amd64.v3
+
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+)
+
+type cancelDuringRun struct {
+	context.Context
+	scratch *Scratch
+	cancel  context.CancelFunc
+}
+
+func (c cancelDuringRun) Err() error {
+	if len(c.scratch.buf) > 0 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestPool(t *testing.T) {
+	files, err := filepath.Glob("out/*.bin")
+	if err != nil || len(files) != 1 {
+		t.Fatal("expected one generated weight file", files, err)
+	}
+	weights := files[0]
+	tokenizer := "TOKENIZER"
+	if name := strings.TrimSuffix(filepath.Base(weights), ".bin"); name != "model" {
+		tokenizer = strings.ToUpper(name) + "_TOKENIZER"
+	}
+	model, err := Load(weights)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := TokenizerFrom(os.Getenv(tokenizer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewPool(model, tok, 0); err == nil {
+		t.Fatal("zero workers")
+	}
+	p, err := NewPool(model, tok, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.free) != 2 || cap(p.free) != 2 {
+		t.Fatal("worker count")
+	}
+	inputs := []Request{{"rain", []string{"rain", "sun", "rain"}}, {"books", []string{"fiction"}}, {"wind", []string{"sea", "mountain"}}}
+	want := make([]Response, len(inputs))
+	for i, q := range inputs {
+		want[i], err = predict(t.Context(), model, tok, new(Scratch), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		p, err := NewPool(model, tok, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, b := <-p.free, <-p.free
+		if a == b {
+			t.Fatal("shared scratch")
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { _, err := p.Predict(ctx, inputs[0]); done <- err }()
+		synctest.Wait()
+		if len(done) != 0 {
+			t.Fatal("exceeded limit")
+		}
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		p.free <- a
+		p.free <- b
+	})
+	if _, err = p.Predict(t.Context(), Request{}); err == nil || len(p.free) != 2 {
+		t.Fatal("invalid request", err)
+	}
+	canceled, stop := context.WithCancel(t.Context())
+	stop()
+	if _, err := p.Predict(canceled, Request{}); !errors.Is(err, context.Canceled) || len(p.free) != 2 {
+		t.Fatal("canceled request", err)
+	}
+	single, err := NewPool(model, tok, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch := <-single.free
+	single.free <- scratch
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if _, err := single.Predict(cancelDuringRun{ctx, scratch, cancel}, inputs[0]); !errors.Is(err, context.Canceled) || len(scratch.buf) == 0 || len(single.free) != 1 || <-single.free != scratch {
+		t.Fatal("inference cancellation", err)
+	}
+	single.free <- scratch
+	if result, err := single.Predict(t.Context(), inputs[0]); err != nil || !reflect.DeepEqual(result, want[0]) {
+		t.Fatal("reuse after cancellation", err)
+	}
+	var wg sync.WaitGroup
+	got := make([]Response, 9)
+	for i := range got {
+		wg.Go(func() {
+			result, e := p.Predict(t.Context(), inputs[i%len(inputs)])
+			if e != nil {
+				t.Error(e)
+			}
+			got[i] = result
+		})
+	}
+	wg.Wait()
+	for i, v := range got {
+		if !reflect.DeepEqual(v, want[i%len(inputs)]) {
+			t.Fatal("response changed", i)
+		}
+	}
+	if len(p.free) != 2 {
+		t.Fatal("worker leak")
+	}
+}
