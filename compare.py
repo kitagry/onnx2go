@@ -108,7 +108,7 @@ def main():
         dest = Path(tmp)/"generated"
         model = Path(os.environ[prefix+"MODEL"]).resolve()
         subprocess.run(["go", "run", "-buildvcs=false", "./cmd/onnx2go", "generate", model,
-                        "--output", dest], cwd=root, check=True, stdout=sys.stderr)
+                        "--output", dest, "--package", "model"], cwd=root, check=True, stdout=sys.stderr)
         shutil.copy(root/"compare_test.go", dest)
         subprocess.run(["go", "test", "-buildvcs=false", "-c", "-tags", "comparison",
                         "-o", "compare.test", "."], cwd=dest, check=True)

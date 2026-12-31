@@ -27,8 +27,12 @@ type Value struct {
 	Name string `protobuf:"bytes,1,opt,name=Name"`
 	Type *Type  `protobuf:"bytes,2,opt,name=Type"`
 }
+type OptionalType struct {
+	Elem *Type `protobuf:"bytes,1,opt,name=Elem"`
+}
 type Type struct {
-	Tensor *TensorType `protobuf:"bytes,1,opt,name=Tensor"`
+	Optional *OptionalType `protobuf:"bytes,9,opt,name=Optional"`
+	Tensor   *TensorType   `protobuf:"bytes,1,opt,name=Tensor"`
 }
 type TensorType struct {
 	Kind  int32  `protobuf:"varint,1,opt,name=Kind"`

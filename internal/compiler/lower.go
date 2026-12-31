@@ -13,7 +13,7 @@ func Lower(p *Plan, optimize bool) (matrix.Program, error) {
 	for _, k := range p.Inputs {
 		prog.Inputs[k] = p.Shapes[k]
 	}
-	for k, t := range p.Constants {
+	convert := func(t *Tensor) matrix.Tensor {
 		cols := int(t.Dims[len(t.Dims)-1])
 		rows := 1
 		if len(t.Dims) == 2 {
@@ -23,7 +23,10 @@ func Lower(p *Plan, optimize bool) (matrix.Program, error) {
 		for i := range data {
 			data[i] = t.float(i)
 		}
-		prog.Constants[k] = matrix.Tensor{Rows: rows, Cols: cols, Data: data}
+		return matrix.Tensor{Rows: rows, Cols: cols, Data: data}
+	}
+	for k, t := range p.Constants {
+		prog.Constants[k] = convert(t)
 	}
 	uses := map[string]int{}
 	for _, k := range p.Outputs {
@@ -88,6 +91,9 @@ func Lower(p *Plan, optimize bool) (matrix.Program, error) {
 		}
 		until[slot] = last[s.Out]
 		prog.Steps[i].Slot = slot
+	}
+	for k, t := range p.Defaults {
+		prog.Constants[k] = convert(t)
 	}
 	prog.Slots = len(until)
 	return prog, nil

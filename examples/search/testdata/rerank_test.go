@@ -78,3 +78,13 @@ func TestSharedReranker(t *testing.T) {
 		t.Fatal("leaked slot")
 	}
 }
+
+func TestLegacyRun(t *testing.T) {
+	m, err := Load("../out/model.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.Run(t.Context(), new(Scratch), []int64{1, 2}, []int64{1, 1}, 2); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -24,11 +24,11 @@ type Response struct {
 	Embeddings [][]float32
 }
 
-func (m *Model) lookup(dst []float32, id, pos int) {
+func (m *Model) lookup(dst []float32, id, pos, typ int) {
 	word := m.embed[id*width : (id+1)*width]
 	position := m.positions[pos*width : (pos+1)*width]
 	for i, x := range word {
-		dst[i] = x + m.types[i] + position[i]
+		dst[i] = x + m.types[typ*width+i] + position[i]
 	}
 }
 func (m *Model) normalize(x []float32) { normalize(x, m.start, m.bias, x) }

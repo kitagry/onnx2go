@@ -1,6 +1,6 @@
 # onnx2go
 
-Compile an ONNX graph into a standalone Go 1.27 module and a separate weight file. Generation and inference use Go only. Supply a new output directory for each model. The compiler reads the whole model into memory. Only use trusted models with inline tensor data.
+Compile an ONNX graph into a Go 1.27 package and a separate weight file. Generation and inference use Go only. Supply a new output directory for each model. The compiler reads the whole model into memory. Only use trusted models with inline tensor data.
 
 ```sh
 go test ./...
@@ -8,25 +8,54 @@ go build -o onnx2go ./cmd/onnx2go
 ./onnx2go generate model.onnx --output ./model
 ```
 
+## Import from an application
+
+Inside a Go module, generation uses the nearest parent `go.mod`. For example, in module `example.org/app`, run one of these commands with a new destination.
+
+```sh
+onnx2go generate model.onnx --output ./internal/search
+onnx2go generate model.onnx --output ./internal/my-model --package mymodel
+```
+
+Import `example.org/app/internal/search` as `search` or `example.org/app/internal/my-model` as `mymodel`. The last directory name sets the package name unless overridden. Use `--package` for invalid identifiers, Go keywords, `_` or `main`. The directory must still form a valid Go import path. Outside a module, generation creates a standalone module named `model`.
+
+Each package exposes `Input`, `Output` and `Run(ctx, input)` on the loaded model. Field names capitalize words separated by punctuation or underscores. Names without an exported first letter get a `Value` prefix. Collisions get numeric suffixes starting at 2 in graph order.
+
 ## Matrix graphs
 
-For default-domain opsets 11–18, the generated `model` package supports FP32 matrices, MatMul, Add, Mul, Relu, initializers and tensor-valued Constant nodes. Add and Mul accept equal shapes or a matching row bias (vector or one row). Graph inputs and outputs must be rank two. Dimensions must be positive integers or named symbols. Shared symbols must match across inputs. MatMul requires matching inner dimensions at compile time. Other broadcasts, anonymous dimensions, unused nodes, sparse tensors and external data are unsupported.
+For default-domain opsets 11–18, the generated package supports FP32 matrices, MatMul, Add, Mul, Relu, initializers and tensor-valued Constant nodes. Add and Mul accept equal shapes or a matching row bias (vector or one row). Graph inputs and outputs must be rank two. Dimensions must be positive integers or named symbols. Shared symbols must match across inputs. MatMul requires matching inner dimensions at compile time. Other broadcasts, anonymous dimensions, unused nodes, sparse tensors and external data are unsupported.
 
-The compiler folds constants, fuses single-use operations with Relu and reuses buffers after the last consumer. For a graph with input `x`, use row-major data and read the result by ONNX output name.
+The compiler folds constants, fuses single-use operations with Relu and reuses buffers after the last consumer. For a graph with input `x` and output `z`, use row-major data. A matching FP32 initializer supplies the default for a pointer input. An optional FP32 matrix consumed by `OptionalGetElement` (opset 15+) is also a pointer. Unwrapping nil returns an error.
 
 ```go
-m, err := model.Load("weights.bin")
-if err != nil {
-    return err
+import (
+    "context"
+    "example.org/app/internal/search"
+)
+
+func infer(ctx context.Context) (search.Tensor, error) {
+    m, err := search.Load("internal/search/weights.bin")
+    if err != nil {
+        return search.Tensor{}, err
+    }
+    out, err := m.Run(ctx, search.Input{
+        X: search.Tensor{Rows: 1, Cols: 2, Data: []float32{1, 2}},
+    })
+    return out.Z, err
 }
-outputs, err := m.Run(map[string]model.Tensor{
-    "x": {Rows: 1, Cols: 2, Data: []float32{1, 2}},
-})
 ```
 
 ## Encoders
 
-Three additional graph patterns generate SIMD command-line programs. The compiler matches data flow, attributes, parameter shapes and shape-building expressions. It accepts reordered nodes and changed finite FP32 parameters. It requires the original input signatures, dynamic batch and sequence dimensions, layer structures, widths and tokenizer files. The rotary classifier uses opset 14 with Microsoft FastGelu 1. E5 uses opset 11 and multilingual MiniLM uses opset 14. Their internal operators are only supported within these patterns.
+Three additional graph patterns generate SIMD packages and commands. The compiler matches data flow, attributes, parameter shapes and shape-building expressions. It accepts reordered nodes and changed finite FP32 parameters. It requires the original input signatures, dynamic batch and sequence dimensions, layer structures, widths and tokenizer files. The rotary classifier uses opset 14 with Microsoft FastGelu 1. E5 uses opset 11 and multilingual MiniLM uses opset 14. Their internal operators are only supported within these patterns.
+
+Use `Tensor[int64]{Shape: []int{batch, length}, Data: ids}` for `InputIds`, `AttentionMask` and, for search encoders, `TokenTypeIds` (0 or 1). Supply every field. `Run` returns row-major `Tensor[float32]` values with the graph output shape. The classifier returns `Logits` of shape [batch, 1]. Search encoders return `LastHiddenState` of shape [batch, length, 384], including padding positions.
+
+### Migration
+
+- Replace matrix `Run(inputs)` with `RunMap(inputs)` for the string-keyed API.
+- Use `RunTokens` for the previous encoder scratch-buffer API. The standalone `model/ranker` package retains its original `Run`. The root classifier package also exposes `Open` and `Rerank`.
+- Build `./cmd/rerank` or `./cmd/search` instead of `.`. Flags and JSON are unchanged. Regenerate after moving a package to a different module path.
 
 ## Inputs
 
@@ -44,11 +73,20 @@ Export absolute paths. Use an amd64 CPU supporting v3 or v4. Set `GOAMD64=v4` on
 export CGO_ENABLED=0 GOEXPERIMENT=simd GOAMD64=v3
 ```
 
+The following examples use a fresh directory outside any module. Save the source path for verification.
+
+```sh
+src=$PWD
+work=$(mktemp -d)
+cp onnx2go "$work/"
+cd "$work"
+```
+
 ## Rerank
 
 ```sh
-./onnx2go generate "$MODEL" --output ./rank
-(cd rank && go build -buildvcs=false -trimpath -o rerank .)
+./onnx2go generate "$MODEL" --output ./rank --package model
+(cd rank && go build -buildvcs=false -trimpath -o rerank ./cmd/rerank)
 echo '{"Query":"first","Docs":["first","second"]}' |
   rank/rerank -tokenizer "$TOKENIZER" -weights rank/out/model.bin
 ```
@@ -67,9 +105,10 @@ Import `model/ranker` and call `ranker.Open(weightsPath, tokenizerPath, workers,
 
 Pass 1–10 candidates to `r.Rerank(ctx, query, []ranker.Candidate{{ID: "a", Text: "rain gear"}})`. Results retain each ID, zero-based input index and sigmoid score in stable descending logit order. Input remains unchanged. The caller decides how to handle errors.
 
-From the repository root, run the [standalone search handler](examples/search/main.go) with the same build settings and absolute `TOKENIZER` path. It uses local sample hits, reranks the first three within a 100 ms budget, preserves the tail and returns the original order on error.
+Run the [standalone search handler](examples/search/main.go) with the same build settings and absolute `TOKENIZER` path. It uses local sample hits, reranks the first three within a 100 ms budget, preserves the tail and returns the original order on error.
 
 ```sh
+cp -R "$src/examples" .
 (cd examples/search && go test . && go run .)
 cp examples/search/testdata/rerank_test.go rank/ranker/
 (cd rank && go test -tags integration ./ranker)
@@ -78,19 +117,19 @@ cp examples/search/testdata/rerank_test.go rank/ranker/
 ## Search
 
 ```sh
-./onnx2go generate "$E5_MODEL" --output ./search
-(cd search && go build -buildvcs=false -trimpath -o search .)
+./onnx2go generate "$E5_MODEL" --output ./search --package model
+(cd search && go build -buildvcs=false -trimpath -o search ./cmd/search)
 request='{"Query":"rain","Docs":["snow","indoor activities","rain gear"]}'
 echo "$request" | search/search -tokenizer "$E5_TOKENIZER" -weights search/out/e5.bin
 ```
 
 Pass raw strings. The E5 binary adds `query: ` and `passage: `, truncates each sequence to 512 tokens including special tokens, and right-pads with tokenizer ID 1. It uses token type 0 and all twelve layers. After masked mean pooling and L2 normalization, `Embeddings` contains the 384-component query vector followed by the document vectors. `Scores` are unscaled cosine similarities in document order. `Order` sorts document indices by descending score with stable ties. All-zero attention masks are rejected.
 
-For multilingual MiniLM, use the same request and response format. MiniLM takes unprefixed text and truncates to 128 tokens including special tokens. In the generated package, `Model.Mean` returns the raw masked mean vectors in row-major order. `Model.Run` and the CLI apply L2 normalization for cosine search.
+For multilingual MiniLM, use the same request and response format. MiniLM takes unprefixed text and truncates to 128 tokens including special tokens. In the generated package, `Model.Mean` returns the raw masked mean vectors in row-major order. `Model.RunTokens` and the CLI apply L2 normalization for cosine search.
 
 ```sh
-./onnx2go generate "$MINILM_MODEL" --output ./mini
-(cd mini && go build -buildvcs=false -trimpath -o search .)
+./onnx2go generate "$MINILM_MODEL" --output ./mini --package model
+(cd mini && go build -buildvcs=false -trimpath -o search ./cmd/search)
 echo "$request" | mini/search -tokenizer "$MINILM_TOKENIZER" -weights mini/out/minilm.bin
 ```
 
@@ -104,15 +143,18 @@ echo "$request" | search/search -tokenizer "$E5_TOKENIZER" -weights search/out/e
 
 ## Concurrent encoder requests
 
-In the generated command package, call `NewPool(model, tokenizer, workers)` once and share the pool across goroutines. Each `pool.Predict(ctx, request)` has exclusive scratch space. The worker count bounds active requests. Each slot retains its largest scratch buffer. Canceling the context interrupts a wait or stops inference at the next cancellation check.
+In the generated package, call `NewPool(model, tokenizer, workers)` once and share the pool across goroutines. Each `pool.Predict(ctx, request)` has exclusive scratch space. The worker count bounds active requests. Each slot retains its largest scratch buffer. Canceling the context interrupts a wait or stops inference at the next cancellation check.
 
 A single inference splits projection rows and attention heads across up to four goroutines, including the caller. The limit is `GOMAXPROCS` divided by pool slots (at least one), with at least 64 active rows per goroutine for parallel execution. Direct calls with a fresh `Scratch` use the same policy with one slot. Separate pools have independent budgets.
 
 ## Verification
 
 ```sh
-cp main_test.go regression_test.go pool_test.go reference.py rank/
-cp e5_test.go pool_test.go reference.py search/
+for dir in rank search mini; do
+  cp "$src/pool_test.go" "$src/raw_test.go" "$src/reference.py" "$dir/"
+done
+cp "$src/main_test.go" "$src/regression_test.go" rank/
+cp "$src/e5_test.go" "$src/hidden_test.go" search/
 (cd rank && go test -buildvcs=false -tags integration -v .)
 (cd search && go test -buildvcs=false -tags integration,e5 -v .)
 ```
@@ -122,7 +164,7 @@ Set `VALIDATION` to a directory containing paired reranker inputs and baseline r
 To compare MiniLM tokenization, pooled vectors, normalized vectors, scores and order with the Python reference, run the following with the same dependencies. Set `MINILM_REQUEST` to include an additional request.
 
 ```sh
-cp minilm_test.go reference.py mini/
+cp "$src/minilm_test.go" "$src/hidden_test.go" mini/
 (cd mini && go test -buildvcs=false -tags integration,minilm -v .)
 ```
 
@@ -145,7 +187,7 @@ On Linux, install the Python verification dependencies above and set the model, 
 ```sh
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 echo '{"Query":"rain","Docs":["sun","rain gear"]}' |
-  taskset -c 0,1 python compare.py rank --rounds 10
+  taskset -c 0,1 python "$src/compare.py" rank --rounds 10
 ```
 
 Choose `rank`, `e5` or `minilm`. The script generates Go code in a temporary directory from the same ONNX file used by the CPU session. Both processes inherit CPU affinity. The affinity count sets Go scheduler and ORT intra-op threads. The script checks token IDs, masks, scores, model outputs and order, discards one warm-up and alternates engine order each round.

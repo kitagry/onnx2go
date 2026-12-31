@@ -8,18 +8,64 @@ import (
 	"errors"
 	"fmt"
 	"go/format"
+	"go/token"
 	"maps"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
 )
 
 //go:embed _runtime/*.go matrix/run.go
 var sources embed.FS
 
 func Generate(raw []byte, dir string) error {
+	return GeneratePackage(raw, dir, nil)
+}
+
+func importPath(dir string) (string, bool, error) {
+	dest, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false, err
+	}
+	for parent := filepath.Dir(dest); ; parent = filepath.Dir(parent) {
+		data, err := os.ReadFile(filepath.Join(parent, "go.mod"))
+		if err == nil {
+			rel, err := filepath.Rel(parent, dest)
+			if err != nil {
+				return "", false, err
+			}
+			path := modfile.ModulePath(data) + "/" + filepath.ToSlash(rel)
+			if err := module.CheckImportPath(path); err != nil {
+				return "", false, err
+			}
+			return path, false, nil
+		}
+		if !os.IsNotExist(err) {
+			return "", false, err
+		}
+		if filepath.Dir(parent) == parent {
+			return "model", true, nil
+		}
+	}
+}
+
+func GeneratePackage(raw []byte, dir string, override *string) error {
+	pkg := filepath.Base(filepath.Clean(dir))
+	if override != nil {
+		pkg = *override
+	}
+	if !token.IsIdentifier(pkg) || pkg == "_" || pkg == "main" {
+		return fmt.Errorf("invalid library package %q: use --package with a valid Go package name", pkg)
+	}
+	path, standalone, err := importPath(dir)
+	if err != nil {
+		return err
+	}
 	m, err := Decode(raw)
 	if err != nil {
 		return err
@@ -28,17 +74,27 @@ func Generate(raw []byte, dir string) error {
 	if err != nil {
 		return err
 	}
-	files := map[string][]byte{"go.mod": []byte("module model\n\ngo 1.27.0\n")}
+	files := map[string][]byte{}
+	if standalone {
+		files["go.mod"] = []byte("module model\n\ngo 1.27.0\n")
+	}
 	if p.Encoder == nil {
 		err = matrixFiles(files, p)
 	} else {
-		err = encoderFiles(files, p)
+		err = encoderFiles(files, p, path)
 	}
 	if err != nil {
 		return err
 	}
 	for name, data := range files {
 		if strings.HasSuffix(name, ".go") {
+			if !strings.Contains(name, "/") {
+				old := "package model"
+				if p.Encoder != nil {
+					old = "package main"
+				}
+				data = bytes.Replace(data, []byte(old), []byte("package "+pkg), 1)
+			}
 			files[name], err = format.Source(data)
 			if err != nil {
 				return fmt.Errorf("%s: %w", name, err)
@@ -93,7 +149,7 @@ func matrixFiles(files map[string][]byte, p *Plan) error {
 	var code strings.Builder
 	var data []byte
 	fmt.Fprintf(&code, `package model
-import("os";"crypto/sha256";"fmt";"math";"encoding/binary")
+import("context";"os";"crypto/sha256";"fmt";"math";"encoding/binary")
 func Load(path string)(Program,error){
  raw,e:=os.ReadFile(path);if e!=nil{return Program{},e}
  if fmt.Sprintf("%%x",sha256.Sum256(raw))!=checksum{return Program{},fmt.Errorf("weight checksum")}
@@ -114,6 +170,7 @@ func Load(path string)(Program,error){
 		fmt.Fprintf(&code, "{%q,%q,%q,%q,%t,%d},\n", s.Op, s.A, s.B, s.Out, s.Relu, s.Slot)
 	}
 	fmt.Fprintf(&code, "}},nil}\nconst checksum=\"%x\"\n", sha256.Sum256(data))
+	matrixAPI(&code, p)
 	files["weights.bin"] = data
 	files["model.go"] = []byte(code.String())
 	return nil

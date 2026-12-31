@@ -1,6 +1,6 @@
 //go:build integration && e5 && goexperiment.simd && amd64.v3
 
-package main
+package model
 
 import (
 	"bytes"
@@ -137,7 +137,7 @@ func checkE5(t *testing.T, m *Model, tok *Tokenizer, q Request, name string) {
 	if name == "boundary" && (n != 512 || mask[2*n-1] != 0 || mask[3*n-1] != 1 || !slices.Equal(ids[2*n:3*n], ids[3*n:])) {
 		t.Fatal("truncation")
 	}
-	v, err := m.Run(t.Context(), new(Scratch), ids, mask, n)
+	v, err := m.RunTokens(t.Context(), new(Scratch), ids, mask, n)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,12 +173,12 @@ func TestMaskedPooling(t *testing.T) {
 		t.Fatal(e)
 	}
 	s := new(Scratch)
-	if _, err := m.Run(t.Context(), s, []int64{0, 2}, []int64{0, 0}, 2); err == nil {
+	if _, err := m.RunTokens(t.Context(), s, []int64{0, 2}, []int64{0, 0}, 2); err == nil {
 		t.Error("accepted empty mask")
 	}
 	ids := []int64{0, 10, 11, 2, 0, 12, 13, 2}
 	mask := []int64{0, 1, 1, 1, 1, 0, 1, 0}
-	a, e := m.Run(t.Context(), s, ids, mask, 4)
+	a, e := m.RunTokens(t.Context(), s, ids, mask, 4)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -187,7 +187,7 @@ func TestMaskedPooling(t *testing.T) {
 			ids[i] = 42
 		}
 	}
-	b, e := m.Run(t.Context(), s, ids, mask, 4)
+	b, e := m.RunTokens(t.Context(), s, ids, mask, 4)
 	if e != nil || !slices.Equal(a, b) {
 		t.Fatal("masked tokens changed the result", e)
 	}
@@ -224,7 +224,7 @@ func BenchmarkE5(b *testing.B) {
 		b.Run(fmt.Sprintf("Encoder-B%d-S%d", size+1, n), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := m.Run(b.Context(), scratch, ids, mask, n); err != nil {
+				if _, err := m.RunTokens(b.Context(), scratch, ids, mask, n); err != nil {
 					b.Fatal(err)
 				}
 			}

@@ -1,6 +1,6 @@
 //go:build comparison
 
-package main
+package model
 
 import (
 	"bufio"
@@ -39,7 +39,7 @@ func TestCompare(t *testing.T) {
 	sc := bufio.NewScanner(in)
 	for sc.Scan() {
 		start := time.Now()
-		v, err := model.Run(ctx, &scratch, ids, mask, n)
+		v, err := model.RunTokens(ctx, &scratch, ids, mask, n)
 		core := time.Since(start)
 		if err != nil {
 			t.Fatal(err)
