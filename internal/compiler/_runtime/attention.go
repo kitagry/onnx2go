@@ -62,16 +62,28 @@ func normalize(x, scale, bias, y []float32) {
 	}
 }
 
+func window(mask []int64, j int) (int, int) {
+	lo, hi := max(0, j-64), min(len(mask), j+65)
+	for _, v := range mask[lo:hi] {
+		if v != 0 {
+			return lo, hi
+		}
+	}
+	// An entirely masked row gives every position the same softmax weight.
+	return 0, len(mask)
+}
+
 func attend(q, y []float32, mask []int64, last, local, scale bool) {
-	var keys [headWidth * maxLength]float32
+	const block = 4 * lanes
+	var keys [maxLength / block][headWidth][block]float32
 	var scores [maxLength]float32
 	n := len(mask)
-	stride := (n + lanes - 1) / lanes * lanes
+
 	for h := 0; h < width; h += headWidth {
 		src := q[h:]
 		for j := range n {
 			for d, k := range src[j*3*width+width : j*3*width+width+headWidth] {
-				keys[d*stride+j] = k
+				keys[j/block][d][j%block] = k
 			}
 		}
 		for j := range n {
@@ -79,26 +91,42 @@ func attend(q, y []float32, mask []int64, last, local, scale bool) {
 				break
 			}
 			row := src[j*3*width : j*3*width+headWidth]
-			for k := 0; k < stride; k += lanes {
-				var v vector
+			lo, hi := 0, n
+			if local {
+				lo, hi = window(mask, j)
+			}
+			start, end := lo/lanes*lanes, (hi+lanes-1)/lanes*lanes
+			for b := start / block; b*block < end; b++ {
+				var v0, v1, v2, v3 vector
+				panel := &keys[b]
 				for d, a := range row {
-					v = splat(a).MulAdd(loadVec(keys[d*stride+k:]), v)
+					x := splat(a)
+					v0 = x.MulAdd(loadVec(panel[d][:]), v0)
+					v1 = x.MulAdd(loadVec(panel[d][lanes:]), v1)
+					v2 = x.MulAdd(loadVec(panel[d][2*lanes:]), v2)
+					v3 = x.MulAdd(loadVec(panel[d][3*lanes:]), v3)
 				}
 				if scale {
-					v = v.Div(splat(float32(math.Sqrt(headWidth))))
+					den := splat(float32(math.Sqrt(headWidth)))
+					v0, v1, v2, v3 = v0.Div(den), v1.Div(den), v2.Div(den), v3.Div(den)
 				}
-				v.Store(scores[k:])
+				dst := scores[b*block : (b+1)*block]
+				v0.Store(dst)
+				v1.Store(dst[lanes:])
+				v2.Store(dst[2*lanes:])
+				v3.Store(dst[3*lanes:])
 			}
-			for k, m := range mask {
+			for k := start; k < hi; k++ {
+				m := mask[k]
 				if m == 0 || local && (k > j+64 || j > k+64) {
 					scores[k] = -math.MaxFloat32
 				}
 			}
-			for k := n; k < stride; k++ {
+			for k := hi; k < end; k++ {
 				scores[k] = -math.MaxFloat32
 			}
-			softmax(scores[:stride], n)
-			vectorAV(src, scores[:n], y[j*width+h:])
+			softmax(scores[start:end], hi-start)
+			vectorAV(src[lo*3*width:], scores[lo:hi], y[j*width+h:])
 		}
 	}
 }
