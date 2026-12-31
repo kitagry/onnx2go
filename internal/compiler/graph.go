@@ -172,16 +172,21 @@ func Analyze(m *Model) (plan *Plan, err error) {
 		}
 		check(seen[n] == 0, "cycle at %q", k)
 		seen[n] = 1
-		for _, x := range n.In {
+		dq := n.Domain == "" && n.Op == "DequantizeLinear"
+		in := n.In
+		if dq && len(in) == 3 && in[2] == "" {
+			in = in[:2]
+		}
+		for _, x := range in {
 			visit(x)
 		}
 		seen[n] = 2
-		if n.Domain == "" && n.Op == "DequantizeLinear" {
-			t := p.dequantize(n, sets[""])
+		if dq {
+			t := p.dequantize(n, in, sets[""])
 			p.Shapes[k] = validateTensor(t)
 			p.Constants[k] = t
-			for _, in := range n.In {
-				folded[in] = true
+			for _, k := range in {
+				folded[k] = true
 			}
 		}
 		if p.Constants[k] == nil {

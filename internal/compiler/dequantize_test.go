@@ -98,3 +98,18 @@ func TestSharedScale(t *testing.T) {
 		t.Fatal("out of range zero point")
 	}
 }
+
+func TestOmittedZeroPoint(t *testing.T) {
+	m := quantizedMatrix()
+	m.Graph.Weights = m.Graph.Weights[:2]
+	for _, in := range [][]string{{"x", "s"}, {"x", "s", ""}} {
+		m.Graph.Nodes[0].In = in
+		p, err := Analyze(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(p.Constants["y"].Floats, []float32{-64, 254, 0.5, -2}) {
+			t.Fatal(p)
+		}
+	}
+}

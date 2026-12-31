@@ -9,9 +9,9 @@ func (t *Tensor) int8At(i int) int {
 	return int(t.Int32s[i])
 }
 
-func (p *Plan) dequantize(n *Node, version int64) *Tensor {
-	check((len(n.In) == 2 || len(n.In) == 3) && len(n.Out) == 1, "invalid DequantizeLinear arity")
-	x, s := p.Constants[n.In[0]], p.Constants[n.In[1]]
+func (p *Plan) dequantize(n *Node, in []string, version int64) *Tensor {
+	check((len(in) == 2 || len(in) == 3) && len(n.Out) == 1, "invalid DequantizeLinear arity")
+	x, s := p.Constants[in[0]], p.Constants[in[1]]
 	check(x != nil && x.Kind == 3 && s != nil && s.Kind == 1, "expected constant INT8 data and FP32 scale")
 	axis := int64(1)
 	if len(n.Attr) > 0 {
@@ -32,8 +32,8 @@ func (p *Plan) dequantize(n *Node, version int64) *Tensor {
 		}
 	}
 	var zero *Tensor
-	if len(n.In) == 3 {
-		zero = p.Constants[n.In[2]]
+	if len(in) == 3 {
+		zero = p.Constants[in[2]]
 		check(zero != nil && zero.Kind == 3 && slices.Equal(zero.Dims, s.Dims), "invalid INT8 zero point")
 	}
 	for i := range channels {
