@@ -185,3 +185,46 @@ func TestRotateBatch(t *testing.T) {
 		t.Fatal("incorrect packed positions")
 	}
 }
+
+func TestLocalAttention(t *testing.T) {
+	for _, n := range []int{1, 63, 64, 65, 66, 129, 130, 255, 256} {
+		q := make([]float32, n*3*width)
+		for i := range q {
+			q[i] = float32(i%97-48) / 64
+		}
+		mask := make([]int64, n)
+		for i := range mask {
+			if i%7 != 0 && (n <= 65 || i >= 65) {
+				mask[i] = 1
+			}
+		}
+		y := make([]float32, n*width)
+		attend(q, y, mask, false, true, false)
+		for j := range n {
+			for h := 0; h < width; h += headWidth {
+				var sum, total, unmasked float64
+				for k, m := range mask {
+					value := float64(q[k*3*width+2*width+h])
+					unmasked += value
+					if m == 0 || k < j-64 || k > j+64 {
+						continue
+					}
+					var dot float64
+					for d := range headWidth {
+						dot += float64(q[j*3*width+h+d]) * float64(q[k*3*width+width+h+d])
+					}
+					weight := math.Exp(dot)
+					sum += value * weight
+					total += weight
+				}
+				if total == 0 {
+					sum, total = unmasked, float64(n)
+				}
+				got := y[j*width+h]
+				if !(math.Abs(float64(got)-sum/total) < 1e-5) {
+					t.Fatal(n, j, h, got, sum/total)
+				}
+			}
+		}
+	}
+}
