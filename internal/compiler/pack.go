@@ -1,10 +1,12 @@
 package compiler
 
 import (
+	"bytes"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/binary"
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 	"text/template"
@@ -108,7 +110,7 @@ func encoderFiles(files map[string][]byte, p *Plan) error {
 		layers = append(layers, w.layer(l))
 	}
 	width, head, eps, binaryName := 256, 64, 1e-5, "model.bin"
-	names := []string{"attention", "batch", "main", "model", "token"}
+	names := []string{"attention", "batch", "main", "pool", "model", "token"}
 	if enc.Search {
 		width, head, eps, binaryName = 384, 32, 1e-12, "e5.bin"
 		names = append(names, "search", "normalize")
@@ -151,5 +153,19 @@ func encoderFiles(files map[string][]byte, p *Plan) error {
 	files["out/"+binaryName] = w.data
 	files["v3_gen.go"] = kernels(width, head, 8, enc.Search)
 	files["v4_gen.go"] = kernels(width, head, 16, enc.Search)
+	if !enc.Search {
+		library := map[string][]byte{}
+		for name, data := range files {
+			if strings.HasSuffix(name, ".go") && name != "main.go" {
+				library["rerank/"+name] = bytes.Replace(data, []byte("package main"), []byte("package rerank"), 1)
+			}
+		}
+		maps.Copy(files, library)
+		api, err := sources.ReadFile("_runtime/api.go")
+		if err != nil {
+			return err
+		}
+		files["rerank/api.go"] = bytes.Replace(api, []byte("package main"), []byte("package rerank"), 1)
+	}
 	return nil
 }

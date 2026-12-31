@@ -55,6 +55,26 @@ echo '{"Query":"first","Docs":["first","second"]}' |
 
 The ten-layer reranker truncates pairs to 256 tokens. `Logits` and sigmoid `Scores` follow input order. `Order` contains zero-based document indices sorted by descending logit with stable ties.
 
+### In-process reranking
+
+Generate `rank` as above. In your Go 1.27 module, run the following with the path to that directory.
+
+```sh
+go mod edit -require=model@v0.0.0 -replace=model=../rank
+```
+
+Import `model/rerank` and call `rerank.Open(weightsPath, tokenizerPath, workers, waiting)` once at startup. Share the returned reranker across requests. It allows up to `workers` active predictions and admits at most `workers + waiting` calls. Excess calls return `rerank.ErrBusy`. Context deadlines cover waiting and inference. Cancellation is cooperative and can take effect after the deadline.
+
+Pass 1–10 candidates to `r.Rerank(ctx, query, []rerank.Candidate{{ID: "a", Text: "rain gear"}})`. Results retain each ID, zero-based input index and sigmoid score in stable descending logit order. Input remains unchanged. The caller decides how to handle errors.
+
+From the repository root, run the [standalone search handler](examples/search/main.go) with the same build settings and absolute `TOKENIZER` path. It uses local sample hits, reranks the first three within a 100 ms budget, preserves the tail and returns the original order on error.
+
+```sh
+(cd examples/search && go test . && go run .)
+cp examples/search/testdata/rerank_test.go rank/rerank/
+(cd rank && go test -tags integration ./rerank)
+```
+
 ## Search
 
 ```sh
