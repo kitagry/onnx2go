@@ -8,7 +8,7 @@ import (
 	"math"
 )
 
-const maxBatch, expansion, extra = 11, 4, 0
+const maxBatch, expansion = 11, 4
 
 type Model struct {
 	embed, types, positions, start, bias []float32
@@ -44,7 +44,7 @@ func addBias(dst, bias, skip []float32) {
 		}
 	}
 }
-func (l layer) apply(ctx context.Context, mask []int64, n int, spans []int, _ bool, x, z, y, q, _ []float32) error {
+func (l layer) apply(ctx context.Context, mask []int64, n int, spans []int, _ bool, x, z, y, q []float32) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
