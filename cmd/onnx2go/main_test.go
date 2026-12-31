@@ -12,11 +12,11 @@ import (
 )
 
 func TestGenerate(t *testing.T) {
-	app, err := filepath.Abs("testdata/app")
-	if err != nil {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("testdata")); err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(t.TempDir())
+	t.Chdir(filepath.Join(dir, "app"))
 	typ := &c.Type{Tensor: &c.TensorType{Kind: 1, Shape: &c.Shape{Dims: []*c.Dim{{Symbol: "B"}, {Symbol: "N"}}}}}
 	raw, err := proto.Marshal(&c.Model{Sets: []*c.Set{{Version: 13}}, Graph: &c.Graph{
 		Inputs: []*c.Value{{Name: "x", Type: typ}}, Outputs: []*c.Value{{Name: "z", Type: typ}},
@@ -29,10 +29,7 @@ func TestGenerate(t *testing.T) {
 		t.Fatal(err)
 	}
 	generate := func(args ...string) error { return run(append([]string{"generate", "m.onnx"}, args...)) }
-	if err := generate("--output", "model"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.CopyFS(".", os.DirFS(app)); err != nil {
+	if err := generate("--output", "../library/model"); err != nil {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{"my-model", "type", "_", "main", "documentation", "12x", ""} {

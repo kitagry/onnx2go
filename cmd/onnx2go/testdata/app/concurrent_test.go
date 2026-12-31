@@ -1,13 +1,13 @@
 package app
 
 import (
-	"model"
+	"example.org/library/model"
 	"slices"
 	"testing"
 )
 
 func TestConcurrentRun(t *testing.T) {
-	m, err := model.Load("model/weights.bin")
+	m, err := model.Load("../library/model/weights.bin")
 	if err != nil {
 		t.Fatal(err)
 	}
