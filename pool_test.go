@@ -245,3 +245,19 @@ func TestPooledScratchGrowth(t *testing.T) {
 		t.Fatal("reallocated within the same sequence capacity")
 	}
 }
+
+func TestPackedValues(t *testing.T) {
+	var values [3][headWidth]float32
+	for i := range values {
+		for j := range values[i] {
+			values[i][j] = float32(i*headWidth + j)
+		}
+	}
+	var got [headWidth]float32
+	vectorAV(values[1:], []float32{.25, .75}, got[:])
+	for j, v := range got {
+		if want := values[1][j]*.25 + values[2][j]*.75; v != want {
+			t.Fatal(j, v, want)
+		}
+	}
+}

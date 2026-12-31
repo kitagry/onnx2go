@@ -18,14 +18,7 @@ func expNegative(x vector) vector {
 	return r.MulAdd(p, splat(1)).Mul(pow2(n)).Masked(x.GreaterEqual(splat(-87)))
 }
 
-func softmax(scores []float32, n int) {
-	peak := scores[0]
-	for _, v := range scores[:n] {
-		if !finite(v) {
-			panic("non-finite attention score")
-		}
-		peak = max(peak, v)
-	}
+func softmax(scores []float32, n int, peak float32) {
 	for j := 0; j < len(scores); j += lanes {
 		expNegative(loadVec(scores[j:]).Sub(splat(peak))).Store(scores[j:])
 	}
@@ -88,12 +81,14 @@ func attention(workers int, q, y []float32, mask []int64, last, local, scale boo
 func attendHeads(q, y []float32, mask []int64, last, local, scale bool, startHead, endHead int) {
 	const block = 4 * lanes
 	var keys [maxLength / block][headWidth][block]float32
+	var values [maxLength][headWidth]float32
 	var scores [maxLength]float32
 	n := len(mask)
 
 	for h := startHead * headWidth; h < endHead*headWidth; h += headWidth {
 		src := q[h:]
 		for j := range n {
+			copy(values[j][:], src[j*3*width+2*width:j*3*width+2*width+headWidth])
 			for d, k := range src[j*3*width+width : j*3*width+width+headWidth] {
 				keys[j/block][d][j%block] = k
 			}
@@ -128,17 +123,19 @@ func attendHeads(q, y []float32, mask []int64, last, local, scale bool, startHea
 				v2.Store(dst[2*lanes:])
 				v3.Store(dst[3*lanes:])
 			}
-			for k := start; k < hi; k++ {
-				m := mask[k]
-				if m == 0 || local && (k > j+64 || j > k+64) {
+			peak := float32(-math.MaxFloat32)
+			for k := start; k < end; k++ {
+				if k < lo || k >= hi || mask[k] == 0 || local && (k > j+64 || j > k+64) {
 					scores[k] = -math.MaxFloat32
+					continue
 				}
+				if !finite(scores[k]) {
+					panic("non-finite attention score")
+				}
+				peak = max(peak, scores[k])
 			}
-			for k := hi; k < end; k++ {
-				scores[k] = -math.MaxFloat32
-			}
-			softmax(scores[start:end], hi-start)
-			vectorAV(src[lo*3*width:], scores[lo:hi], y[j*width+h:])
+			softmax(scores[start:end], hi-start, peak)
+			vectorAV(values[lo:hi], scores[lo:hi], y[j*width+h:])
 		}
 	}
 }
