@@ -34,6 +34,7 @@ func TokenizerFrom(path string) (*Tokenizer, error) {
 	}
 	var cfg struct {
 		Normalizer struct {
+			Table       []byte `json:"precompiled_charsmap"`
 			Normalizers []struct {
 				Table []byte `json:"precompiled_charsmap"`
 			} `json:"normalizers"`
@@ -51,7 +52,7 @@ func TokenizerFrom(path string) (*Tokenizer, error) {
 	if len(cfg.Model.Vocab) != vocabSize {
 		return nil, errors.New("wrong vocabulary")
 	}
-	t := &Tokenizer{vocab: make(map[string]piece, vocabSize)}
+	t := &Tokenizer{chars: cfg.Normalizer.Table, vocab: make(map[string]piece, vocabSize)}
 	if len(cfg.Normalizer.Normalizers) > 0 {
 		t.chars = cfg.Normalizer.Normalizers[0].Table
 	}

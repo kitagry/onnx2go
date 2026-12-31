@@ -111,7 +111,13 @@ func encoderFiles(files map[string][]byte, p *Plan) error {
 	names := []string{"attention", "batch", "main", "model", "token"}
 	if enc.Search {
 		width, head, eps, binaryName = 384, 32, 1e-12, "e5.bin"
-		names = append(names, "e5", "normalize")
+		names = append(names, "search", "normalize")
+		if enc.MiniLM {
+			names = append(names, "minilm")
+			binaryName = "minilm.bin"
+		} else {
+			names = append(names, "e5")
+		}
 	} else {
 		names = append(names, "gelu", "reranker")
 	}

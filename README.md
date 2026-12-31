@@ -26,16 +26,17 @@ outputs, err := m.Run(map[string]model.Tensor{
 
 ## Encoders
 
-Two additional graph patterns generate SIMD command-line programs. The compiler matches data flow, attributes, parameter shapes and shape-building expressions. It accepts reordered nodes and changed finite FP32 parameters. It requires the original input signatures, dynamic batch and sequence dimensions, layer structures, widths and tokenizer files. The rotary classifier uses opset 14 with Microsoft FastGelu 1. The absolute-position encoder uses opset 11. Their internal operators are only supported within these patterns.
+Three additional graph patterns generate SIMD command-line programs. The compiler matches data flow, attributes, parameter shapes and shape-building expressions. It accepts reordered nodes and changed finite FP32 parameters. It requires the original input signatures, dynamic batch and sequence dimensions, layer structures, widths and tokenizer files. The rotary classifier uses opset 14 with Microsoft FastGelu 1. E5 uses opset 11 and multilingual MiniLM uses opset 14. Their internal operators are only supported within these patterns.
 
 ## Inputs
 
-Supply the original files from the indicated revision and export the corresponding path variables. Either model can be generated alone.
+Supply the original files from the indicated revision and export the corresponding path variables. Each model can be generated alone.
 
 | Model | Revision | `onnx/model.onnx` | `tokenizer.json` |
 |---|---|---|---|
 | hotchpotch/japanese-reranker-xsmall-v2 | `de99fd2f16c7b5df1df1bcc1d9ad2c16d88ce93a` | `MODEL` | `TOKENIZER` |
 | intfloat/multilingual-e5-small | `614241f622f53c4eeff9890bdc4f31cfecc418b3` | `E5_MODEL` | `E5_TOKENIZER` |
+| [sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) | `e8f8c211226b894fcb81acc59f3b34ba3efd5f42` | `MINILM_MODEL` | `MINILM_TOKENIZER` |
 
 Export absolute paths. Use an amd64 CPU supporting v3 or v4. Set `GOAMD64=v4` only on supported CPUs.
 
@@ -65,6 +66,14 @@ echo "$request" | search/search -tokenizer "$E5_TOKENIZER" -weights search/out/e
 
 Pass raw strings. The E5 binary adds `query: ` and `passage: `, truncates each sequence to 512 tokens including special tokens, and right-pads with tokenizer ID 1. It uses token type 0 and all twelve layers. After masked mean pooling and L2 normalization, `Embeddings` contains the 384-component query vector followed by the document vectors. `Scores` are unscaled cosine similarities in document order. `Order` sorts document indices by descending score with stable ties. All-zero attention masks are rejected.
 
+For multilingual MiniLM, use the same request and response format. MiniLM takes unprefixed text and truncates to 128 tokens including special tokens. In the generated package, `Model.Mean` returns the raw masked mean vectors in row-major order. `Model.Run` and the CLI apply L2 normalization for cosine search.
+
+```sh
+./onnx2go generate "$MINILM_MODEL" --output ./mini
+(cd mini && go build -buildvcs=false -trimpath -o search .)
+echo "$request" | mini/search -tokenizer "$MINILM_TOKENIZER" -weights mini/out/minilm.bin
+```
+
 To rerank the top two results with both binaries and jq, use the same request. The second order indexes the shortlist.
 
 ```sh
@@ -84,6 +93,13 @@ cp e5_test.go reference.py search/
 
 Set `VALIDATION` to a directory containing paired reranker inputs and baseline results (`pairs.json`, `baseline.csv`) for the optional 214-pair regression. For independent comparisons only, install tokenizers 0.21.4, NumPy and onnxruntime 1.32.0 for Python and export `REFERENCE=1`. Run the tests above with each supported CPU target.
 
+To compare MiniLM tokenization, pooled vectors, normalized vectors, scores and order with the Python reference, run the following with the same dependencies. Set `MINILM_REQUEST` to include an additional request.
+
+```sh
+cp minilm_test.go reference.py mini/
+(cd mini && go test -buildvcs=false -tags integration,minilm -v .)
+```
+
 Set `E5_REQUEST` to a JSON request file to include your own E5 batch. Tests require exact token IDs, masks and E5 ranks. Each logit, normalized component and similarity must be finite and within `1e-5 + 1e-4 * abs(reference)` of the optimized ONNX Runtime reference.
 
 For E5 timings use one logical CPU and one Go scheduler thread. Run the load benchmark in a fresh process for each sample. The steady-state benchmarks reuse scratch space. Encoder timings start from token IDs and include pooling. The other timings include tokenization, similarity and sorting. Neither includes CLI JSON handling.
@@ -98,4 +114,4 @@ out/search.test -test.run '^$' -test.bench '^BenchmarkE5$' -test.benchtime=3x -t
 
 ## Limits
 
-Use 1 to 10 documents. Input is tokenized before truncation. The tokenizer supports the pinned vocabularies and normalization tables. E5 uses short byte-prefix matches in its precompiled map. Complex grapheme clusters may differ from the reference tokenizer. These fixed graphs and FP32 kernels do not guarantee exact agreement. One of 214 evaluated pairs exceeded an absolute logit difference of 0.01 against the original model.
+Use 1 to 10 documents. Input is tokenized before truncation. The tokenizer supports the pinned vocabularies and normalization tables. Both search encoders use short byte-prefix matches in their precompiled maps. Complex grapheme clusters may differ from the reference tokenizer. These fixed graphs and FP32 kernels do not guarantee exact agreement. One of 214 evaluated pairs exceeded an absolute logit difference of 0.01 against the original model.

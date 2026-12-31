@@ -205,7 +205,7 @@ def plan(ir, graph, path):
         layers = [weights.layer(layer) for layer in ir.layers]
         count = out.tell()//4
         vocab = weights.tensors[ir.embedding[0]].dims[0]
-    tail = "return pool(x, spans, mask,n)" if ir.embedding_only else "\n".join(
+    tail = "return unit(meanPool(x, spans, mask,n))" if ir.embedding_only else "\n".join(
         (FINAL, DENSE, GELU, "norm(y[:batch*width],m.hn,z)", CLASSIFY))
     last = "false" if ir.embedding_only else "i==len(m.layers)-1"
     return f"""//go:build goexperiment.simd && amd64.v3 && {tag(ir)}

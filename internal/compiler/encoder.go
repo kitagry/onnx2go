@@ -8,9 +8,9 @@ import (
 )
 
 type Encoder struct {
-	Search bool
-	Fields []string
-	Layers []Layer
+	Search, MiniLM bool
+	Fields         []string
+	Layers         []Layer
 }
 type Layer struct {
 	Pre, Scale, Proj, In, Out []string
@@ -20,8 +20,8 @@ type Layer struct {
 }
 type matcher struct {
 	*Plan
-	source map[string]*Node
-	search bool
+	source         map[string]*Node
+	search, miniLM bool
 }
 
 func signature(n *Node) string {
@@ -117,7 +117,7 @@ func (m matcher) linear(k string, rows, cols int64) (string, []string) {
 
 func matchEncoder(p *Plan, src map[string]*Node, g *Graph, sets map[string]int64) *Encoder {
 	search := len(g.Inputs) == 3
-	m := matcher{p, src, search}
+	m := matcher{p, src, search, search && sets[""] == 14}
 	inputs := []string{"input_ids", "attention_mask"}
 	if search {
 		inputs = append(inputs, "token_type_ids")
@@ -131,7 +131,7 @@ func matchEncoder(p *Plan, src map[string]*Node, g *Graph, sets map[string]int64
 		}
 		check(v.Type.Tensor.Kind == 7 && slices.Equal(p.Shapes[v.Name], dims), "invalid encoder shape %q", v.Name)
 	}
-	check(search && sets[""] == 11 || !search && sets[""] == 14 && sets["com.microsoft"] == 1, "unsupported encoder opset")
+	check(m.miniLM || search && sets[""] == 11 || !search && sets[""] == 14 && sets["com.microsoft"] == 1, "unsupported encoder opset")
 	count := 0
 	for _, n := range p.Nodes {
 		check(n.Domain == "" && n.Op != "FastGelu" || n.Domain == "com.microsoft" && n.Op == "FastGelu", "unsupported %s::%s", n.Domain, n.Op)
@@ -140,7 +140,7 @@ func matchEncoder(p *Plan, src map[string]*Node, g *Graph, sets map[string]int64
 		}
 	}
 	check(count > 0, "missing attention")
-	enc := &Encoder{Search: search, Layers: make([]Layer, count)}
+	enc := &Encoder{Search: search, MiniLM: m.miniLM, Layers: make([]Layer, count)}
 	out := p.Outputs[0]
 	k := out
 	if search {
@@ -190,14 +190,27 @@ func (m matcher) embeddings(k string) []string {
 	m.ints(v[1], 0)
 	m.ints(v[3], 1)
 	m.ints(v[4], 1)
-	same(m.dim(m.one(v[2], "Unsqueeze axes=[0]"), 1), "input_ids")
+	same(m.dim(m.unsqueezeZero(v[2]), 1), "input_ids")
 	return []string{m.weight(w, 250037, 384), m.weight(t, 2, 384), m.weight(p, 512, 384)}
 }
-func (m matcher) reshape(k string, dims ...int64) string {
-	x, shape := m.two(k, "Reshape")
+func (m matcher) unsqueezeZero(k string) string {
+	if m.miniLM {
+		return m.unsqueeze(k, 0)
+	}
+	return m.one(k, "Unsqueeze axes=[0]")
+}
+func (m matcher) reshape(k, source string, dims ...int64) string {
+	op := "Reshape"
+	if m.miniLM {
+		op = "Reshape allowzero=0"
+	}
+	x, shape := m.two(k, op)
+	if source == "" || !m.miniLM {
+		source = x
+	}
 	v := m.op(shape, "Concat axis=0", 2+len(dims))
 	for i := range 2 {
-		same(m.dim(m.one(v[i], "Unsqueeze axes=[0]"), int64(i)), x)
+		same(m.dim(m.unsqueezeZero(v[i]), int64(i)), source)
 	}
 	for i, d := range dims {
 		m.ints(v[2+i], d)
@@ -226,22 +239,27 @@ func (m matcher) absolute(k string, l *Layer) string {
 	projected, start := m.two(residual, "Add")
 	merged, proj := m.linear(projected, 384, 384)
 	l.Proj = proj
-	soft, v := m.two(m.one(m.reshape(merged, 384), "Transpose perm=[0 2 1 3]"), "MatMul")
-	div, mask := m.two(m.one(soft, "Softmax axis=3"), "Add")
-	sub, neg := m.two(mask, "Mul")
-	m.scalar(neg, -math.MaxFloat32)
-	one, cast := m.two(sub, "Sub")
-	m.scalar(one, 1)
-	same(m.one(m.one(m.one(cast, "Cast to=1"), "Unsqueeze axes=[2]"), "Unsqueeze axes=[1]"), "attention_mask")
-	dot, d := m.two(div, "Div")
-	m.scalar(d, float32(math.Sqrt(32)))
-	q, key := m.two(dot, "MatMul")
+	soft, v := m.two(m.one(m.reshape(merged, start, 384), "Transpose perm=[0 2 1 3]"), "MatMul")
+	var q, key string
+	if m.miniLM {
+		q, key = m.miniAttention(soft)
+	} else {
+		div, mask := m.two(m.one(soft, "Softmax axis=3"), "Add")
+		sub, neg := m.two(mask, "Mul")
+		m.scalar(neg, -math.MaxFloat32)
+		one, cast := m.two(sub, "Sub")
+		m.scalar(one, 1)
+		same(m.one(m.one(m.one(cast, "Cast to=1"), "Unsqueeze axes=[2]"), "Unsqueeze axes=[1]"), "attention_mask")
+		dot, d := m.two(div, "Div")
+		m.scalar(d, float32(math.Sqrt(32)))
+		q, key = m.two(dot, "MatMul")
+	}
 	for i, edge := range []string{q, key, v} {
 		perm := "Transpose perm=[0 2 1 3]"
 		if i == 1 {
 			perm = "Transpose perm=[0 2 3 1]"
 		}
-		input, params := m.linear(m.reshape(m.one(edge, perm), 12, 32), 384, 384)
+		input, params := m.linear(m.reshape(m.one(edge, perm), "", 12, 32), 384, 384)
 		same(input, start)
 		l.QKV[i] = params
 	}
