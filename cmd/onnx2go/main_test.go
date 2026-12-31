@@ -12,14 +12,11 @@ import (
 )
 
 func TestGenerate(t *testing.T) {
-	t.Chdir(t.TempDir())
-	write := func(name string, data []byte) {
-		t.Helper()
-		if err := os.WriteFile(name, data, 0600); err != nil {
-			t.Fatal(err)
-		}
+	app, err := filepath.Abs("testdata/app")
+	if err != nil {
+		t.Fatal(err)
 	}
-	write("go.mod", []byte("module example.org/app\n\ngo 1.27.0\n"))
+	t.Chdir(t.TempDir())
 	typ := &c.Type{Tensor: &c.TensorType{Kind: 1, Shape: &c.Shape{Dims: []*c.Dim{{Symbol: "B"}, {Symbol: "N"}}}}}
 	raw, err := proto.Marshal(&c.Model{Sets: []*c.Set{{Version: 13}}, Graph: &c.Graph{
 		Inputs: []*c.Value{{Name: "x", Type: typ}}, Outputs: []*c.Value{{Name: "z", Type: typ}},
@@ -28,8 +25,16 @@ func TestGenerate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write("m.onnx", raw)
+	if err := os.WriteFile("m.onnx", raw, 0600); err != nil {
+		t.Fatal(err)
+	}
 	generate := func(args ...string) error { return run(append([]string{"generate", "m.onnx"}, args...)) }
+	if err := generate("--output", "model"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(".", os.DirFS(app)); err != nil {
+		t.Fatal(err)
+	}
 	for _, dir := range []string{"my-model", "type", "_", "main", "documentation", "12x", ""} {
 		if err := generate("--output", dir); err == nil || !strings.Contains(err.Error(), "--package") {
 			t.Errorf("%q: %v", dir, err)
@@ -51,15 +56,6 @@ func TestGenerate(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	write("app_test.go", []byte(`package app
-import("testing";"example.org/app/internal/search";"example.org/app/internal/my-model";"example.org/app/other")
-var _ mymodel.Tensor
-var _ custom.Tensor
-func TestImport(t *testing.T){
- m,e:=search.Load("internal/search/weights.bin");if e!=nil{t.Fatal(e)}
- v,e:=m.Run(t.Context(),search.Input{X:search.Tensor{Rows:1,Cols:2,Data:[]float32{-1,3}}})
- if e!=nil||v.Z.Data[1]!=3{t.Fatal(v,e)}
-}`))
 	cmd := exec.Command("go", "test", ".")
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
 	if out, err := cmd.CombinedOutput(); err != nil {
