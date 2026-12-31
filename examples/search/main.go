@@ -45,7 +45,7 @@ func searchHandler(r *ranker.Reranker, budget time.Duration, lookup func(context
 }
 
 func main() {
-	r, err := ranker.Open("../../rank/out/model.bin", os.Getenv("TOKENIZER"), 2, 6)
+	r, err := ranker.Open("../../rank/out/model.bin", os.Getenv("TOKENIZER"), 4, 4)
 	if err != nil {
 		log.Fatal(err)
 	}

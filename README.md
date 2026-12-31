@@ -105,7 +105,7 @@ Import `model/ranker` and call `ranker.Open(weightsPath, tokenizerPath, workers,
 
 Pass 1–10 candidates to `r.Rerank(ctx, query, []ranker.Candidate{{ID: "a", Text: "rain gear"}})`. Results retain each ID, zero-based input index and sigmoid score in stable descending logit order. Input remains unchanged. The caller decides how to handle errors.
 
-Run the [standalone search handler](examples/search/main.go) with the same build settings and absolute `TOKENIZER` path. It uses local sample hits, reranks the first three within a 100 ms budget, preserves the tail and returns the original order on error.
+Run the [standalone search handler](examples/search/main.go) with the same build settings and absolute `TOKENIZER` path. It allows four active calls and four waiting calls, uses local sample hits, reranks the first three within a 100 ms budget, preserves the tail and returns the original order on error.
 
 ```sh
 cp -R "$src/examples" .
@@ -143,9 +143,11 @@ echo "$request" | search/search -tokenizer "$E5_TOKENIZER" -weights search/out/e
 
 ## Concurrent encoder requests
 
-In the generated package, call `NewPool(model, tokenizer, workers)` once and share the pool across goroutines. Each `pool.Predict(ctx, request)` has exclusive scratch space. The worker count bounds active requests. Each slot retains its largest scratch buffer. Canceling the context interrupts a wait or stops inference at the next cancellation check.
+In the generated package, call `NewPool(model, tokenizer, workers)` once and share the pool across goroutines. Each `pool.Predict(ctx, request)` has exclusive scratch space. The worker count bounds active requests. Each slot retains its largest scratch buffer. Above one maximum-length sequence, pooled scratch capacity rounds up to a multiple of that sequence length. Canceling the context interrupts a wait or stops inference at the next cancellation check.
 
 A single inference splits projection rows and attention heads across up to four goroutines, including the caller. The limit is `GOMAXPROCS` divided by pool slots (at least one), with at least 64 active rows per goroutine for parallel execution. Direct calls with a fresh `Scratch` use the same policy with one slot. Separate pools have independent budgets.
+
+Tune the worker count under concurrent load. More slots reduce queueing but retain more scratch space and can slow each inference. Count successful rankings within the deadline across all requests, including fallbacks in the denominator.
 
 ## Verification
 

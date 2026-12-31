@@ -225,3 +225,23 @@ func TestParallelPanic(t *testing.T) {
 		}
 	})
 }
+
+func TestPooledScratchGrowth(t *testing.T) {
+	const block = maxLength * width * (3 + expansion)
+	var direct Scratch
+	direct.space((maxLength + 4) * width)
+	if cap(direct.buf) != (maxLength+4)*width*(3+expansion) {
+		t.Fatal("unexpected spare capacity for direct inference")
+	}
+	s := Scratch{slots: 4}
+	s.space(4 * width)
+	if cap(s.buf) != 4*width*(3+expansion) {
+		t.Fatal("unexpected spare capacity for a short batch")
+	}
+	s.space((maxLength + 4) * width)
+	want := 2 * maxLength * width
+	buf := s.buf
+	if got := s.space(want); &got[0] != &buf[0] || len(got) != 2*block || cap(got) != 2*block {
+		t.Fatal("reallocated within the same sequence capacity")
+	}
+}

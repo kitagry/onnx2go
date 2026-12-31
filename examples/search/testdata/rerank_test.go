@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -55,26 +56,34 @@ func TestAdmission(t *testing.T) {
 }
 
 func TestSharedReranker(t *testing.T) {
-	r, err := Open("../out/model.bin", os.Getenv("TOKENIZER"), 2, 6)
+	r, err := Open("../out/model.bin", os.Getenv("TOKENIZER"), 4, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := []Candidate{{"a", "snow"}, {"b", "rain"}, {"c", "rain"}}
-	want, err := r.Rerank(t.Context(), "rain", in)
-	if err != nil {
-		t.Fatal(err)
+	inputs := [][]Candidate{
+		{{"a", "snow"}, {"b", "rain"}, {"c", "rain"}},
+		{{"d", strings.Repeat(" sun", 150)}, {"e", strings.Repeat(" wind", 140)}},
+	}
+	queries := []string{"rain", "sun"}
+	want := make([][]Result, len(inputs))
+	for i, in := range inputs {
+		want[i], err = r.Rerank(t.Context(), queries[i], in)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	var wg sync.WaitGroup
-	for range 8 {
+	for j := range 8 {
+		i := j % len(inputs)
 		wg.Go(func() {
-			got, err := r.Rerank(t.Context(), "rain", in)
-			if err != nil || !slices.Equal(got, want) {
+			got, err := r.Rerank(t.Context(), queries[i], inputs[i])
+			if err != nil || !slices.Equal(got, want[i]) {
 				t.Error(got, err)
 			}
 		})
 	}
 	wg.Wait()
-	if len(r.admitted) != 0 || len(r.pool.free) != 2 {
+	if len(r.admitted) != 0 || len(r.pool.free) != 4 {
 		t.Fatal("leaked slot")
 	}
 }
