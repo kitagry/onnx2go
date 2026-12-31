@@ -118,6 +118,20 @@ out/search.test -test.run '^$' -test.bench '^BenchmarkLoad$' -test.benchtime=1x
 out/search.test -test.run '^$' -test.bench '^BenchmarkE5$' -test.benchtime=3x -test.count=5
 ```
 
+## Compare with ONNX Runtime
+
+On Linux, install the Python verification dependencies above and set the model, tokenizer and SIMD variables as for generation. Choose one to four CPUs with `taskset`. Use the same request and CPU list for repeat runs.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+echo '{"Query":"rain","Docs":["sun","rain gear"]}' |
+  taskset -c 0,1 python compare.py rank --rounds 10
+```
+
+Choose `rank`, `e5` or `minilm`. The script generates Go code in a temporary directory from the same ONNX file used by the CPU session. Both processes inherit CPU affinity. The affinity count sets Go scheduler and ORT intra-op threads. The script checks token IDs, masks, scores, model outputs and order, discards one warm-up and alternates engine order each round.
+
+JSON reports individual samples and nearest-rank p50/p95. `core_ms` starts with token IDs and includes pooling and normalization for search. `full_ms` also includes tokenization, scoring and sorting. Both exclude startup, JSON and IPC. ORT timings include Python bindings and NumPy postprocessing. Only the comparison and reference tests need ORT.
+
 ## Limits
 
 Use 1 to 10 documents. Input is tokenized before truncation. The tokenizer supports the pinned vocabularies and normalization tables. Both search encoders use short byte-prefix matches in their precompiled maps. Complex grapheme clusters may differ from the reference tokenizer. These fixed graphs and FP32 kernels do not guarantee exact agreement. One of 214 evaluated pairs exceeded an absolute logit difference of 0.01 against the original model.
