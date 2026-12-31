@@ -1,6 +1,6 @@
 //go:build integration
 
-package rerank
+package ranker
 
 import (
 	"context"

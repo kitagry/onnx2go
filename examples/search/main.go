@@ -11,15 +11,15 @@ import (
 	"slices"
 	"time"
 
-	"model/rerank"
+	"model/ranker"
 )
 
 type response struct {
-	Hits     []rerank.Candidate
+	Hits     []ranker.Candidate
 	Fallback bool
 }
 
-func searchHandler(r *rerank.Reranker, budget time.Duration, lookup func(context.Context, string) []rerank.Candidate) http.HandlerFunc {
+func searchHandler(r *ranker.Reranker, budget time.Duration, lookup func(context.Context, string) []ranker.Candidate) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		q := req.URL.Query().Get("q")
 		hits := lookup(req.Context(), q)
@@ -45,12 +45,12 @@ func searchHandler(r *rerank.Reranker, budget time.Duration, lookup func(context
 }
 
 func main() {
-	r, err := rerank.Open("../../rank/out/model.bin", os.Getenv("TOKENIZER"), 2, 6)
+	r, err := ranker.Open("../../rank/out/model.bin", os.Getenv("TOKENIZER"), 2, 6)
 	if err != nil {
 		log.Fatal(err)
 	}
-	h := searchHandler(r, 100*time.Millisecond, func(context.Context, string) []rerank.Candidate {
-		return []rerank.Candidate{{ID: "a", Text: "猫"}, {ID: "b", Text: "雨具"}, {ID: "c", Text: "雪"}, {ID: "d", Text: "雨"}}
+	h := searchHandler(r, 100*time.Millisecond, func(context.Context, string) []ranker.Candidate {
+		return []ranker.Candidate{{ID: "a", Text: "猫"}, {ID: "b", Text: "雨具"}, {ID: "c", Text: "雪"}, {ID: "d", Text: "雨"}}
 	})
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/?q=雨", nil))

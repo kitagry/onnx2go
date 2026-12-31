@@ -157,7 +157,7 @@ func encoderFiles(files map[string][]byte, p *Plan) error {
 		library := map[string][]byte{}
 		for name, data := range files {
 			if strings.HasSuffix(name, ".go") && name != "main.go" {
-				library["rerank/"+name] = bytes.Replace(data, []byte("package main"), []byte("package rerank"), 1)
+				library["ranker/"+name] = bytes.Replace(data, []byte("package main"), []byte("package ranker"), 1)
 			}
 		}
 		maps.Copy(files, library)
@@ -165,7 +165,7 @@ func encoderFiles(files map[string][]byte, p *Plan) error {
 		if err != nil {
 			return err
 		}
-		files["rerank/api.go"] = bytes.Replace(api, []byte("package main"), []byte("package rerank"), 1)
+		files["ranker/api.go"] = bytes.Replace(api, []byte("package main"), []byte("package ranker"), 1)
 	}
 	return nil
 }
