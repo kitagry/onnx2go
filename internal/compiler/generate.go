@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"go/format"
 	"maps"
@@ -44,23 +45,39 @@ func Generate(raw []byte, dir string) error {
 			}
 		}
 	}
-	if err = os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
+	return publish(dir, files)
+}
+
+func publish(dir string, files map[string][]byte) (err error) {
+	dir = filepath.Clean(dir)
+	if _, err := os.Lstat(dir); err == nil {
+		return fmt.Errorf("%s: %w", dir, os.ErrExist)
+	} else if !os.IsNotExist(err) {
 		return err
 	}
-	if err = os.Mkdir(dir, 0755); err != nil {
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0755); err != nil {
 		return err
 	}
-	if p.Encoder != nil {
-		if err = os.Mkdir(filepath.Join(dir, "out"), 0755); err != nil {
-			return err
+	stage, err := os.MkdirTemp(parent, ".generate-*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.RemoveAll(stage))
 		}
-	}
+	}()
 	for name, data := range files {
-		if err = os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+		path := filepath.Join(stage, name)
+		if err = os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			return err
+		}
+		if err = os.WriteFile(path, data, 0600); err != nil {
 			return err
 		}
 	}
-	return nil
+	return os.Rename(stage, dir)
 }
 
 func matrixFiles(files map[string][]byte, p *Plan) error {

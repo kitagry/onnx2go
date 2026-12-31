@@ -165,6 +165,7 @@ func Analyze(m *Model) (plan *Plan, err error) {
 	}
 	for _, v := range g.Outputs {
 		shape := dimensions(v)
+		check(p.Encoder != nil || len(shape) == 2, "expected matrix output shape for %q", v.Name)
 		check(v.Type.Tensor.Kind == 1 && slices.Equal(shape, p.Shapes[v.Name]), "output shape mismatch %q: %v vs %v", v.Name, shape, p.Shapes[v.Name])
 	}
 	return p, nil

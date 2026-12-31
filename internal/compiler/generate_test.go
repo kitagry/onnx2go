@@ -44,3 +44,31 @@ func TestRun(t *testing.T){
 		t.Fatalf("%s: %v", out, e)
 	}
 }
+
+func TestOutputDirectory(t *testing.T) {
+	raw, err := proto.Marshal(example())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "nested", "model")
+	if err = Generate(raw, dir+string(os.PathSeparator)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(dir, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFailedWrite(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "model")
+	if err := publish(dir, map[string][]byte{"go.mod": nil, "invalid\x00name": nil}); err == nil {
+		t.Fatal("invalid path accepted")
+	}
+	if entries, err := os.ReadDir(parent); err != nil || len(entries) > 0 {
+		t.Fatal(entries, err)
+	}
+	if err := publish(dir, map[string][]byte{"go.mod": nil}); err != nil {
+		t.Fatal(err)
+	}
+}

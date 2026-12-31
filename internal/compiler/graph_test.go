@@ -177,3 +177,14 @@ func TestConstantBranch(t *testing.T) {
 		t.Fatal("aliased constant", out, err)
 	}
 }
+
+func TestVectorOutput(t *testing.T) {
+	m := example()
+	m.Graph.Inputs = nil
+	m.Graph.Weights = []*Tensor{{Name: "bias", Kind: 1, Dims: []int64{3}, Floats: []float32{1, 2, 3}}}
+	m.Graph.Nodes = []*Node{node("Relu", "z", "bias")}
+	m.Graph.Outputs[0].Type.Tensor.Shape.Dims = []*Dim{{Size: new(int64(3))}}
+	if _, err := Analyze(m); err == nil {
+		t.Fatal("expected matrix output")
+	}
+}

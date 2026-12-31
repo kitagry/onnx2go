@@ -10,7 +10,7 @@ go build -o onnx2go ./cmd/onnx2go
 
 ## Matrix graphs
 
-For default-domain opsets 11–18, the generated `model` package supports FP32 matrices, MatMul, Add, Mul, Relu, initializers and tensor-valued Constant nodes. Add and Mul accept equal shapes or a matching row bias (vector or one row). Dimensions must be positive integers or named symbols. Shared symbols must match across inputs. MatMul requires matching inner dimensions at compile time. Other broadcasts, anonymous dimensions, unused nodes, sparse tensors and external data are unsupported.
+For default-domain opsets 11–18, the generated `model` package supports FP32 matrices, MatMul, Add, Mul, Relu, initializers and tensor-valued Constant nodes. Add and Mul accept equal shapes or a matching row bias (vector or one row). Graph inputs and outputs must be rank two. Dimensions must be positive integers or named symbols. Shared symbols must match across inputs. MatMul requires matching inner dimensions at compile time. Other broadcasts, anonymous dimensions, unused nodes, sparse tensors and external data are unsupported.
 
 The compiler folds constants, fuses single-use operations with Relu and reuses buffers after the last consumer. For a graph with input `x`, use row-major data and read the result by ONNX output name.
 
