@@ -78,3 +78,44 @@ class GraphTest(unittest.TestCase):
         nodes[76].input[0] = nodes[76].input[1]
         with self.assertRaisesRegex(ValueError, "QKV"):
             analyze(model)
+
+    def test_embedding_roles_follow_indices(self):
+        model = onnx.load(os.environ["E5_MODEL"], load_external_data=False)
+        nodes = model.graph.node
+        expected = analyze(model)
+        self.assertEqual(expected.embedding, tuple(
+            nodes[i].input[0] for i in (15, 16, 18)))
+        original = [n.SerializeToString() for n in nodes[15:19]]
+        for order in ((16, 15, 17, 18), (18, 16, 15, 17)):
+            with self.subTest(order):
+                for slot, index in enumerate(order, 15):
+                    nodes[slot].ParseFromString(original[index-15])
+                self.assertEqual(analyze(model), expected)
+
+    def test_invalid_embedding_roles(self):
+        model = onnx.load(os.environ["E5_MODEL"], load_external_data=False)
+        nodes = model.graph.node
+        for i, arg, replacement, diagnostic in (
+            (16, 1, "input_ids", "duplicate embedding role"),
+            (16, 0, nodes[15].input[0], "duplicate embedding table"),
+            (18, 1, "attention_mask", "embedding indices"),
+            (18, 1, nodes[11].output[0], "embedding indices"),
+            (14, 0, nodes[16].input[0], "position"),
+            (14, 2, nodes[12].output[0], "position"),
+            (7, 0, "attention_mask", "position"),
+        ):
+            with self.subTest(i=i, arg=arg, replacement=replacement):
+                old = nodes[i].input[arg]
+                nodes[i].input[arg] = replacement
+                try:
+                    with self.assertRaisesRegex(ValueError, diagnostic):
+                        analyze(model)
+                finally:
+                    nodes[i].input[arg] = old
+
+    def test_swapped_embedding_indices(self):
+        model = onnx.load(os.environ["E5_MODEL"], load_external_data=False)
+        nodes = model.graph.node
+        nodes[15].input[1], nodes[16].input[1] = "token_type_ids", "input_ids"
+        with self.assertRaisesRegex(ValueError, "type embedding shape"):
+            analyze(model)

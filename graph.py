@@ -93,6 +93,79 @@ class Graph:
                 todo.extend(self.source[x] for x in self.nodes[j].input if x in self.source)
         return seen
 
+    def check_positions(self, gather, source):
+        def producer(key, op, arity):
+            i = self.source.get(key)
+            if i is None or self.nodes[i].op_type != op or len(self.nodes[i].input) != arity:
+                self.fail(gather, f"expected {op} in position indices")
+            return i
+
+        def constant(key, expected):
+            i = producer(key, "Constant", 0)
+            if self.value(key).tolist() != expected:
+                self.fail(i, "unsupported position constant")
+
+        table, begin, end, axes, steps = self.nodes[source].input
+        positions = self.weights.get(table)
+        size = self.weights[self.nodes[gather].input[0]].dims[0]
+        if (positions is None or positions.data_type != onnx.TensorProto.INT64
+                or tuple(positions.dims) != (1, size)
+                or self.value(table).tolist() != [list(range(size))]):
+            self.fail(source, "expected consecutive position IDs")
+        constant(begin, [0])
+        constant(axes, [1])
+        constant(steps, [1])
+        expand = producer(end, "Unsqueeze", 1)
+        if self.attr(expand, "axes") != [0]:
+            self.fail(expand, "position length axes")
+        length = producer(self.nodes[expand].input[0], "Gather", 2)
+        shape, index = self.nodes[length].input
+        constant(index, 1)
+        if self.nodes[producer(shape, "Shape", 1)].input[0] != "input_ids":
+            self.fail(length, "position length must come from input_ids")
+
+    def embeddings(self):
+        roles = ("input_ids", "token_type_ids", "positions") if self.bert else ("input_ids",)
+        found = {}
+        tables = set()
+        for i, n in enumerate(self.nodes):
+            if n.op_type != "Gather" or not n.input or n.input[0] not in self.weights:
+                continue
+            if len(n.input) != 2 or any(a.name == "axis" and a.i != 0 for a in n.attribute):
+                self.fail(i, "unsupported embedding Gather")
+            table, indices = n.input
+            weight = self.weights[table]
+            if len(weight.dims) != 2 or weight.data_type != onnx.TensorProto.FLOAT:
+                self.fail(i, "expected FP32 embedding matrix")
+            if indices in ("input_ids", "token_type_ids") and indices in roles:
+                role = indices
+            else:
+                source = self.source.get(indices)
+                if (not self.bert or source is None or self.nodes[source].op_type != "Slice"
+                        or len(self.nodes[source].input) != 5):
+                    self.fail(i, "unsupported embedding indices")
+                self.check_positions(i, source)
+                role = "positions"
+            if role in found:
+                self.fail(i, f"duplicate embedding role {role}")
+            if table in tables:
+                self.fail(i, "duplicate embedding table")
+            found[role] = i
+            tables.add(table)
+        if set(found) != set(roles):
+            raise ValueError(f"missing embedding roles: {sorted(set(roles)-set(found))}")
+        gathers = [found[role] for role in roles]
+        keys = tuple(self.nodes[i].input[0] for i in gathers)
+        if self.bert and self.weights[keys[1]].dims[0] != 2:
+            self.fail(gathers[1], "unsupported token type embedding shape")
+        self.width = self.weights[keys[0]].dims[1]
+        start = gathers[0]
+        for i, key in zip(gathers[1:], keys[1:]):
+            if self.weights[key].dims[1] != self.width:
+                self.fail(i, "embedding width mismatch")
+            start = self.residual(i, start)
+        return keys, start
+
     def affine(self, i, op):
         j = self.next(i, op)
         keys = [v for v in self.nodes[j].input if v in self.weights]
@@ -215,14 +288,8 @@ def analyze(model):
     g.bert = "token_type_ids" in inputs
     if inputs != ["input_ids", "attention_mask"] + (["token_type_ids"] if g.bert else []):
         raise ValueError(f"unsupported inputs {inputs}")
-    gathers = [i for i, n in enumerate(nodes) if n.op_type == "Gather" and n.input[0] in g.weights]
-    emb = tuple(nodes[i].input[0] for i in gathers)
-    if len(emb) != (3 if g.bert else 1):
-        raise ValueError("unexpected embedding tables")
-    width = g.width = g.weights[emb[0]].dims[1]
-    start = gathers[0]
-    for gather in gathers[1:]:
-        start = g.residual(gather, start)
+    emb, start = g.embeddings()
+    width = g.width
     start, initial = g.norm(start)
     matrices = [i for i, n in enumerate(nodes) if n.op_type == "MatMul" and n.input[1] in g.weights]
     softmax = [i for i, n in enumerate(nodes) if n.op_type == "Softmax"]
