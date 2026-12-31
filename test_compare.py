@@ -1,6 +1,8 @@
+import subprocess
+import sys
 import unittest
 
-from compare import check, summarize
+from compare import check, read_sample, summarize
 
 
 class CompareTest(unittest.TestCase):
@@ -15,3 +17,9 @@ class CompareTest(unittest.TestCase):
                     dict(Logits=[10., 0.]), dict(Scores=[1.])):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 check(ref, dict(ref, **bad))
+
+    def test_failure_report(self):
+        command = [sys.executable, "-c", "print('FAIL', flush=True); print('invalid weights')"]
+        with subprocess.Popen(command, text=True, stdout=subprocess.PIPE) as proc:
+            with self.assertRaisesRegex(RuntimeError, "FAIL\ninvalid weights"):
+                read_sample(proc)

@@ -40,10 +40,13 @@ def finish(values):
 
 
 def read_sample(proc):
+    line = proc.stdout.readline()
     try:
-        return json.loads(proc.stdout.readline())
+        return json.loads(line)
     except json.JSONDecodeError as exc:
-        raise RuntimeError("Go comparison failed to return a sample") from exc
+        rest, _ = proc.communicate()
+        report = (line + rest).strip()
+        raise RuntimeError(report or f"Go comparison exited with status {proc.returncode}") from exc
 
 
 def measure(proc, prefix, request, threads, rounds):
