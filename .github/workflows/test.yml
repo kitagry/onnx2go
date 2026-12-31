@@ -21,3 +21,27 @@ jobs:
       - run: go test ./...
         env:
           GOFLAGS: -race
+
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Generate and run the matrix model
+        env:
+          CGO_ENABLED: '0'
+        shell: bash
+        run: |
+          uname -m
+          go version
+          test "$(uname -m)" = aarch64
+          test "$(go env GOARCH)" = arm64
+          go test -count=1 -v -run '^TestGenerate$' ./cmd/onnx2go | tee tests.log
+          grep -q -- '--- PASS: TestGenerate ' tests.log
+          grep -q -- '--- PASS: TestImport ' tests.log
+          grep -q -- '--- PASS: TestConcurrentRun ' tests.log
+          test "$(grep -c -- '--- PASS: TestConcurrentRun/shared' tests.log)" = 8

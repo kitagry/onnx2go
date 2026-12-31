@@ -53,10 +53,12 @@ func TestGenerate(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	cmd := exec.Command("go", "test", ".")
+	cmd := exec.Command("go", "test", "-count=1", "-v", ".")
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%s: %v", out, err)
+	out, err := cmd.CombinedOutput()
+	t.Logf("\n%s", out)
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
