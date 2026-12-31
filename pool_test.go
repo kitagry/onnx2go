@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -128,5 +129,42 @@ func TestPool(t *testing.T) {
 	}
 	if len(p.free) != 2 {
 		t.Fatal("worker leak")
+	}
+}
+
+func TestNormalizeInPlace(t *testing.T) {
+	scale, bias := make([]float32, width), make([]float32, width)
+	for i := range scale {
+		scale[i] = float32(i%7-3) / 5
+		bias[i] = float32(i%11-5) / 7
+	}
+	for _, b := range [][]float32{nil, bias} {
+		x := make([]float32, 3*width)
+		for i := range x {
+			x[i] = float32(i%17-8) / 11
+		}
+		want := make([]float32, len(x))
+		for i := 0; i < len(x); i += width {
+			var mean, sq float32
+			for _, v := range x[i : i+width] {
+				mean += v
+			}
+			mean /= width
+			for _, v := range x[i : i+width] {
+				d := v - mean
+				sq += d * d
+			}
+			den := float32(math.Sqrt(float64(sq/width + epsilon)))
+			for j, v := range x[i : i+width] {
+				want[i+j] = float32((v - mean) / den * scale[j])
+				if b != nil {
+					want[i+j] += b[j]
+				}
+			}
+		}
+		normalize(x, scale, b, x)
+		if !reflect.DeepEqual(x, want) {
+			t.Fatal("normalization mismatch")
+		}
 	}
 }

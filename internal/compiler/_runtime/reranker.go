@@ -19,13 +19,13 @@ type Model struct {
 	layers                                   []layer
 }
 
-const maxLength, maxBatch, expansion, extra = 256, 10, 8, 4
+const maxLength, maxBatch, expansion = 256, 10, 8
 const tokenizerHash = "0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062"
 const vocabSize = 102400
 
 func (m *Model) lookup(dst []float32, id, pos int) { copy(dst, m.embed[id*width:(id+1)*width]) }
 func (m *Model) normalize(x []float32)             { norm(x, m.start, x) }
-func (l layer) apply(ctx context.Context, mask []int64, n int, spans []int, last bool, x, z, y, q, g []float32) error {
+func (l layer) apply(ctx context.Context, mask []int64, n int, spans []int, last bool, x, z, y, q []float32) error {
 	if e := ctx.Err(); e != nil {
 		return e
 	}
@@ -51,7 +51,7 @@ func (l layer) apply(ctx context.Context, mask []int64, n int, spans []int, last
 	}
 	if last {
 		r := (len(spans) + 3) / 4 * 4 * 256
-		x, z, y, q, g = x[:r], z[:r], y[:r], q[:8*r], g[:4*r]
+		x, z, y, q = x[:r], z[:r], y[:r], q[:8*r]
 	}
 	proj(z, l.p, x, y)
 	norm(y, l.scale, z)
@@ -59,8 +59,8 @@ func (l layer) apply(ctx context.Context, mask []int64, n int, spans []int, last
 		return err
 	}
 	wi(z, l.a, nil, q)
-	activate(q, g, true)
-	wo(g, l.b, y, x)
+	q = gated(q)
+	wo(q, l.b, y, x)
 	return nil
 }
 func Probability(v float32) float64 { return 1 / (1 + math.Exp(-float64(v))) }

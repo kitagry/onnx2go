@@ -47,17 +47,17 @@ func normalize(x, scale, bias, y []float32) {
 			mean += v
 		}
 		mean /= width
-		for j, v := range x[i : i+width] {
+		for _, v := range x[i : i+width] {
 			d := v - mean
-			y[i+j] = d
 			sq += d * d
 		}
 		den := float32(math.Sqrt(float64(sq/width + epsilon)))
-		for j, v := range y[i : i+width] {
-			y[i+j] = v / den * scale[j]
+		for j := 0; j < width; j += lanes {
+			v := loadVec(x[i+j:]).Sub(splat(mean)).Div(splat(den)).Mul(loadVec(scale[j:]))
 			if bias != nil {
-				y[i+j] += bias[j]
+				v = v.Add(loadVec(bias[j:]))
 			}
+			v.Store(y[i+j:])
 		}
 	}
 }

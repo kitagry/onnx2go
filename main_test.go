@@ -228,3 +228,19 @@ func TestLocalAttention(t *testing.T) {
 		}
 	}
 }
+
+func TestGatedProjection(t *testing.T) {
+	buf := make([]float32, 12*2048)
+	for i := range buf {
+		buf[i] = float32(i%31-15) / 10
+	}
+	want := make([]float32, len(buf)/2)
+	for i := 0; i < len(want); i += lanes {
+		j := i + i/1024*1024
+		fastGelu(loadVec(buf[j:])).Mul(loadVec(buf[j+1024:])).Store(want[i:])
+	}
+	out := gated(buf)
+	if !slices.Equal(out, want) || &out[0] != &buf[0] {
+		t.Fatal("in-place gated projection")
+	}
+}

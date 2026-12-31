@@ -53,7 +53,7 @@ func layout(mask []int64, n int) ([]int, int) {
 }
 
 func (s *Scratch) space(r int) []float32 {
-	size := (3 + expansion + extra) * r
+	size := (3 + expansion) * r
 	if cap(s.buf) < size {
 		s.buf = make([]float32, size)
 	}

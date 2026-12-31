@@ -28,16 +28,14 @@ func fastGelu(x vector) vector {
 	return y.IfElse(x.Abs().Less(splat(5)), x.Max(splat(0)))
 }
 
-func activate(z, out []float32, mul bool) {
+func gated(z []float32) []float32 {
+	out := z[:len(z)/2]
 	for i := 0; i < len(out); i += 1024 {
 		row := z[2*i : 2*i+2048]
 		dst := out[i : i+1024]
 		for j := 0; j < 1024; j += lanes {
-			a := fastGelu(loadVec(row[j:]))
-			if mul {
-				a = a.Mul(loadVec(row[1024+j:]))
-			}
-			a.Store(dst[j:])
+			fastGelu(loadVec(row[j:])).Mul(loadVec(row[1024+j:])).Store(dst[j:])
 		}
 	}
+	return out
 }
