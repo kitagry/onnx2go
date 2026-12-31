@@ -30,7 +30,7 @@ func TestGenerate(t *testing.T) {
 	}
 	write("m.onnx", raw)
 	generate := func(args ...string) error { return run(append([]string{"generate", "m.onnx"}, args...)) }
-	for _, dir := range []string{"my-model", "type", "_", "main", "12x", ""} {
+	for _, dir := range []string{"my-model", "type", "_", "main", "documentation", "12x", ""} {
 		if err := generate("--output", dir); err == nil || !strings.Contains(err.Error(), "--package") {
 			t.Errorf("%q: %v", dir, err)
 		}
@@ -38,10 +38,13 @@ func TestGenerate(t *testing.T) {
 			t.Errorf("created %q", dir)
 		}
 	}
-	for _, name := range []string{"", "func", "main", "a-b", "_"} {
+	for _, name := range []string{"", "func", "main", "documentation", "a-b", "_"} {
 		if err := generate("--output", "valid", "--package", name); err == nil || !strings.Contains(err.Error(), "--package") {
 			t.Errorf("%q: %v", name, err)
 		}
+	}
+	if err := generate("--output", "internal/vendor/search"); err == nil || !strings.Contains(err.Error(), "vendor") {
+		t.Errorf("vendor: %v", err)
 	}
 	for _, args := range [][]string{{"--output", "./internal/search/"}, {"--output", "internal/my-model", "--package", "mymodel"}, {"--package=custom", "--output", "other"}} {
 		if err := generate(args...); err != nil {

@@ -136,3 +136,25 @@ func TestAbsent(t *testing.T){
  if e!=nil||out.Z.Data[0]!=6{t.Fatal(out,e)}
 }`)
 }
+
+func TestDynamicDefault(t *testing.T) {
+	m := example()
+	g := m.Graph
+	g.Inputs[0].Type.Tensor.Shape.Dims[1] = &Dim{Size: new(int64(2))}
+	g.Outputs[0].Type = g.Inputs[0].Type
+	w := &Tensor{Name: "x", Kind: 1, Dims: []int64{2, 1}, Floats: []float32{1, 2}}
+	g.Weights = []*Tensor{w}
+	if _, err := Analyze(m); err == nil {
+		t.Fatal("invalid fixed dimension")
+	}
+	w.Dims = []int64{1, 2}
+	runGenerated(t, m, `package model
+import "testing"
+func TestDefault(t *testing.T){
+ m,e:=Load("weights.bin");if e!=nil{t.Fatal(e)}
+ out,e:=m.Run(t.Context(),Input{})
+ if e!=nil||out.Z.Rows!=1||out.Z.Data[1]!=6{t.Fatal(out,e)}
+ out,e=m.Run(t.Context(),Input{X:&Tensor{2,2,[]float32{1,2,3,4}}})
+ if e!=nil||out.Z.Rows!=2||out.Z.Data[3]!=20{t.Fatal(out,e)}
+}`)
+}

@@ -39,6 +39,26 @@ func dimensions(v *Value) []string {
 	return shape
 }
 
+func matchesDefault(dims, shape []string) bool {
+	if len(dims) != len(shape) {
+		return false
+	}
+	symbols := map[string]string{}
+	for i, d := range dims {
+		if _, err := strconv.Atoi(d); err == nil {
+			if d != shape[i] {
+				return false
+			}
+		} else {
+			if size, ok := symbols[d]; ok && size != shape[i] {
+				return false
+			}
+			symbols[d] = shape[i]
+		}
+	}
+	return true
+}
+
 func validateTensor(t *Tensor) []string {
 	check(t.Location == 0 && len(t.External) == 0, "external tensor %q", t.Name)
 	check(t.Kind == 1 || t.Kind == 7, "unsupported tensor type %d", t.Kind)
@@ -115,7 +135,7 @@ func Analyze(m *Model) (plan *Plan, err error) {
 	for _, t := range g.Weights {
 		shape := validateTensor(t)
 		if slices.Contains(p.Inputs, t.Name) {
-			check(!p.Optional[t.Name] && t.Kind == 1 && inputs[0].Type.Tensor.Kind == 1 && slices.Equal(shape, p.Shapes[t.Name]) && p.Defaults[t.Name] == nil, "invalid default input %q", t.Name)
+			check(!p.Optional[t.Name] && t.Kind == 1 && inputs[0].Type.Tensor.Kind == 1 && matchesDefault(p.Shapes[t.Name], shape) && p.Defaults[t.Name] == nil, "invalid default input %q", t.Name)
 			p.Defaults[t.Name] = t
 			continue
 		}

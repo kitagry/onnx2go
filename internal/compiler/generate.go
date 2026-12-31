@@ -39,7 +39,11 @@ func importPath(dir string) (string, bool, error) {
 			if err != nil {
 				return "", false, err
 			}
-			path := modfile.ModulePath(data) + "/" + filepath.ToSlash(rel)
+			rel = filepath.ToSlash(rel)
+			if strings.Contains("/"+rel, "/vendor/") {
+				return "", false, fmt.Errorf("cannot import %q: choose an output outside vendor", rel)
+			}
+			path := modfile.ModulePath(data) + "/" + rel
 			if err := module.CheckImportPath(path); err != nil {
 				return "", false, err
 			}
@@ -59,7 +63,7 @@ func GeneratePackage(raw []byte, dir string, override *string) error {
 	if override != nil {
 		pkg = *override
 	}
-	if !token.IsIdentifier(pkg) || pkg == "_" || pkg == "main" {
+	if !token.IsIdentifier(pkg) || pkg == "_" || pkg == "main" || pkg == "documentation" {
 		return fmt.Errorf("invalid library package %q: use --package with a valid Go package name", pkg)
 	}
 	path, standalone, err := importPath(dir)
