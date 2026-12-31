@@ -1,4 +1,4 @@
-//go:build e5
+//go:build e5 || minilm
 
 package main
 
@@ -36,6 +36,17 @@ func (t *Tokenizer) replacement(s string) (string, int) {
 }
 func (t *Tokenizer) text(s string, out []int64) []int64 {
 	var b strings.Builder
+	if miniLM {
+		for len(s) > 0 {
+			part, n := t.replacement(s)
+			b.WriteString(part)
+			s = s[n:]
+		}
+		for _, word := range strings.Fields(b.String()) {
+			out = t.segment("▁"+word, out)
+		}
+		return out
+	}
 	space := false
 	for len(s) > 0 {
 		part, n := t.replacement(s)

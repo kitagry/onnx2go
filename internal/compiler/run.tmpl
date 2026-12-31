@@ -1,4 +1,7 @@
-func (m *Model) Run(ctx context.Context, s *Scratch, ids, mask []int64, n int) ([]float32, error) {
+{{if .Search}}func (m *Model) Run(ctx context.Context, s *Scratch, ids, mask []int64, n int) ([]float32, error) {
+ return unit(m.Mean(ctx,s,ids,mask,n))
+}
+{{end}}func (m *Model) {{if .Search}}Mean{{else}}Run{{end}}(ctx context.Context, s *Scratch, ids, mask []int64, n int) ([]float32, error) {
 	if n < 1 || n > maxLength || len(ids) != len(mask) || len(ids) == 0 || len(ids)%n != 0 || len(ids)/n > maxBatch {
 		return nil, errors.New("invalid input shape")
 	}
@@ -25,7 +28,7 @@ func (m *Model) Run(ctx context.Context, s *Scratch, ids, mask []int64, n int) (
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-{{if .Search}}return pool(x, spans, mask, n){{else}}
+{{if .Search}}return meanPool(x, spans, mask, n){{else}}
 	batch := len(spans)
 	for i := range batch {
 		norm(x[i*256:i*256+256], m.end, z[i*256:])
