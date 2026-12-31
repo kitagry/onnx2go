@@ -1,6 +1,7 @@
 package matrix
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"slices"
@@ -18,6 +19,7 @@ type Step struct {
 }
 type Program struct {
 	Inputs    map[string][]string
+	Optional  map[string]bool
 	Constants map[string]Tensor
 	Outputs   []string
 	Steps     []Step
@@ -50,7 +52,7 @@ func (s Step) Apply(a, b Tensor, buf []float32) (Tensor, error) {
 			v = a.Data[i%len(a.Data)] + b.Data[i%len(b.Data)]
 		case "Mul":
 			v = a.Data[i%len(a.Data)] * b.Data[i%len(b.Data)]
-		case "Relu":
+		case "Relu", "OptionalGetElement":
 			v = a.Data[i]
 		}
 		if !finite(v) {
@@ -64,9 +66,14 @@ func (s Step) Apply(a, b Tensor, buf []float32) (Tensor, error) {
 	return Tensor{r, c, y}, nil
 }
 func finite(x float32) bool { return math.Float32bits(x)&0x7f800000 != 0x7f800000 }
-func (p Program) Run(inputs map[string]Tensor) (map[string]Tensor, error) {
-	if len(inputs) != len(p.Inputs) {
-		return nil, fmt.Errorf("expected %d inputs", len(p.Inputs))
+func (p Program) RunMap(inputs map[string]Tensor) (map[string]Tensor, error) {
+	return p.run(context.Background(), inputs)
+}
+func (p Program) run(ctx context.Context, inputs map[string]Tensor) (map[string]Tensor, error) {
+	for k := range inputs {
+		if _, ok := p.Inputs[k]; !ok {
+			return nil, fmt.Errorf("unknown input %q", k)
+		}
 	}
 	values := map[string]Tensor{}
 	for k, v := range p.Constants {
@@ -74,7 +81,13 @@ func (p Program) Run(inputs map[string]Tensor) (map[string]Tensor, error) {
 	}
 	symbols := map[string]int{}
 	for k, dims := range p.Inputs {
-		t := inputs[k]
+		t, ok := inputs[k]
+		if !ok && p.Optional[k] {
+			continue
+		}
+		if !ok {
+			t = p.Constants[k]
+		}
 		if t.Rows <= 0 || t.Cols <= 0 || len(t.Data)%t.Cols != 0 || len(t.Data)/t.Cols != t.Rows {
 			return nil, fmt.Errorf("invalid input %q", k)
 		}
@@ -98,12 +111,22 @@ func (p Program) Run(inputs map[string]Tensor) (map[string]Tensor, error) {
 	}
 	slots := make([][]float32, p.Slots)
 	for _, s := range p.Steps {
-		y, e := s.Apply(values[s.A], values[s.B], slots[s.Slot])
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		a, ok := values[s.A]
+		if !ok {
+			return nil, fmt.Errorf("missing optional value %q", s.A)
+		}
+		y, e := s.Apply(a, values[s.B], slots[s.Slot])
 		if e != nil {
 			return nil, e
 		}
 		values[s.Out] = y
 		slots[s.Slot] = y.Data
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	out := map[string]Tensor{}
 	for _, k := range p.Outputs {

@@ -9,11 +9,12 @@ import (
 )
 
 type Plan struct {
-	Inputs, Outputs []string
-	Shapes          map[string][]string
-	Constants       map[string]*Tensor
-	Nodes           []*Node
-	Encoder         *Encoder
+	Inputs, Outputs     []string
+	Shapes              map[string][]string
+	Optional            map[string]bool
+	Constants, Defaults map[string]*Tensor
+	Nodes               []*Node
+	Encoder             *Encoder
 }
 type invalid string
 
@@ -36,6 +37,26 @@ func dimensions(v *Value) []string {
 		}
 	}
 	return shape
+}
+
+func matchesDefault(dims, shape []string) bool {
+	if len(dims) != len(shape) {
+		return false
+	}
+	symbols := map[string]string{}
+	for i, d := range dims {
+		if _, err := strconv.Atoi(d); err == nil {
+			if d != shape[i] {
+				return false
+			}
+		} else {
+			if size, ok := symbols[d]; ok && size != shape[i] {
+				return false
+			}
+			symbols[d] = shape[i]
+		}
+	}
+	return true
 }
 
 func validateTensor(t *Tensor) []string {
@@ -91,20 +112,34 @@ func Analyze(m *Model) (plan *Plan, err error) {
 		sets[s.Domain] = s.Version
 	}
 	check(sets[""] >= 11 && sets[""] <= 18, "unsupported opset %d", sets[""])
-	p := &Plan{Shapes: map[string][]string{}, Constants: map[string]*Tensor{}}
+	p := &Plan{Optional: map[string]bool{}, Defaults: map[string]*Tensor{}, Shapes: map[string][]string{}, Constants: map[string]*Tensor{}}
 	source := map[string]*Node{}
 	define := func(key string, n *Node) {
 		_, exists := source[key]
 		check(key != "" && !exists, "empty or duplicate value %q", key)
 		source[key] = n
 	}
-	for _, v := range g.Inputs {
+	inputs := slices.Clone(g.Inputs)
+	for i, v := range inputs {
 		define(v.Name, nil)
+		if v.Type != nil && v.Type.Optional != nil {
+			elem := v.Type.Optional.Elem
+			check(sets[""] >= 15 && v.Type.Tensor == nil && elem != nil && elem.Optional == nil && elem.Tensor != nil && elem.Tensor.Kind == 1, "unsupported optional input %q", v.Name)
+			p.Optional[v.Name] = true
+			v = &Value{Name: v.Name, Type: elem}
+			inputs[i] = v
+		}
 		p.Inputs = append(p.Inputs, v.Name)
 		p.Shapes[v.Name] = dimensions(v)
 	}
 	for _, t := range g.Weights {
-		p.Shapes[t.Name] = validateTensor(t)
+		shape := validateTensor(t)
+		if slices.Contains(p.Inputs, t.Name) {
+			check(!p.Optional[t.Name] && t.Kind == 1 && inputs[0].Type.Tensor.Kind == 1 && matchesDefault(p.Shapes[t.Name], shape) && p.Defaults[t.Name] == nil, "invalid default input %q", t.Name)
+			p.Defaults[t.Name] = t
+			continue
+		}
+		p.Shapes[t.Name] = shape
 		define(t.Name, nil)
 		p.Constants[t.Name] = t
 	}
@@ -144,10 +179,11 @@ func Analyze(m *Model) (plan *Plan, err error) {
 		p.Outputs = append(p.Outputs, v.Name)
 	}
 	check(len(seen) == len(g.Nodes), "unreachable node")
-	if len(g.Inputs) > 0 && g.Inputs[0].Type.Tensor.Kind == 7 {
+	if len(g.Inputs) > 0 && inputs[0].Type.Tensor.Kind == 7 {
+		check(len(p.Optional) == 0, "unsupported optional encoder input")
 		p.Encoder = matchEncoder(p, source, g, sets)
 	} else {
-		for _, v := range g.Inputs {
+		for _, v := range inputs {
 			check(v.Type.Tensor.Kind == 1 && len(p.Shapes[v.Name]) == 2, "expected FP32 matrix %q", v.Name)
 		}
 		for k, t := range p.Constants {
@@ -156,6 +192,9 @@ func Analyze(m *Model) (plan *Plan, err error) {
 		for i, n := range p.Nodes {
 			op, ok := operators[n.Op]
 			check(ok && n.Domain == "" && len(n.Attr) == 0 && len(n.In) == op.arity && len(n.Out) == 1, "node %d %s::%s (%q): unsupported operator or signature", i, n.Domain, n.Op, n.Out[0])
+			for _, k := range n.In {
+				check(p.Optional[k] == (n.Op == "OptionalGetElement"), "invalid optional input %q at %s", k, n.Op)
+			}
 			a := p.Shapes[n.In[0]]
 			b := p.Shapes[n.In[len(n.In)-1]]
 			shape := op.infer(a, b)
@@ -164,6 +203,7 @@ func Analyze(m *Model) (plan *Plan, err error) {
 		}
 	}
 	for _, v := range g.Outputs {
+		check(!p.Optional[v.Name] && (v.Type == nil || v.Type.Optional == nil), "unsupported optional output %q", v.Name)
 		shape := dimensions(v)
 		check(p.Encoder != nil || len(shape) == 2, "expected matrix output shape for %q", v.Name)
 		check(v.Type.Tensor.Kind == 1 && slices.Equal(shape, p.Shapes[v.Name]), "output shape mismatch %q: %v vs %v", v.Name, shape, p.Shapes[v.Name])
@@ -177,7 +217,8 @@ type operator struct {
 }
 
 var operators = map[string]operator{
-	"Add": {2, broadcast}, "Mul": {2, broadcast}, "Relu": {1, func(a, b []string) []string { return a }},
+	"OptionalGetElement": {1, func(a, b []string) []string { return a }},
+	"Add":                {2, broadcast}, "Mul": {2, broadcast}, "Relu": {1, func(a, b []string) []string { return a }},
 	"MatMul": {2, func(a, b []string) []string {
 		if len(a) == 2 && len(b) == 2 && a[1] == b[0] {
 			return []string{a[0], b[1]}

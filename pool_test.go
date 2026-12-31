@@ -1,6 +1,6 @@
 //go:build integration && goexperiment.simd && amd64.v3
 
-package main
+package model
 
 import (
 	"context"
@@ -199,7 +199,7 @@ func TestParallelInference(t *testing.T) {
 		if got := s.parallelism(len(ids)); got != max(1, 4/slots) || s.parallelism(4) != 1 {
 			t.Fatal(slots, got)
 		}
-		got, err := m.Run(t.Context(), s, ids, mask, n)
+		got, err := m.RunTokens(t.Context(), s, ids, mask, n)
 		if err != nil {
 			t.Fatal(err)
 		}

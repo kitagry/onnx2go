@@ -96,7 +96,7 @@ func TestCLIParity(t *testing.T) {
 	if err := os.CopyFS(dir, os.DirFS("../../rank")); err != nil {
 		t.Fatal(err)
 	}
-	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-trimpath", "-o", "rerank", ".")
+	build := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-trimpath", "-o", "rerank", "./cmd/rerank")
 	build.Dir = dir
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%s %v", out, err)

@@ -94,7 +94,7 @@ func (w *packer) layer(l Layer) string {
 	}
 	return "{" + strings.Join(fields, ",") + "}"
 }
-func encoderFiles(files map[string][]byte, p *Plan) error {
+func encoderFiles(files map[string][]byte, p *Plan, path string) error {
 	enc := p.Encoder
 	w := packer{tensors: p.Constants, refs: map[block]string{}}
 	for _, l := range enc.Layers {
@@ -110,7 +110,7 @@ func encoderFiles(files map[string][]byte, p *Plan) error {
 		layers = append(layers, w.layer(l))
 	}
 	width, head, eps, binaryName := 256, 64, 1e-5, "model.bin"
-	names := []string{"attention", "batch", "main", "pool", "model", "token"}
+	names := []string{"attention", "batch", "pool", "model", "token"}
 	if enc.Search {
 		width, head, eps, binaryName = 384, 32, 1e-12, "e5.bin"
 		names = append(names, "search", "normalize")
@@ -121,7 +121,7 @@ func encoderFiles(files map[string][]byte, p *Plan) error {
 			names = append(names, "e5")
 		}
 	} else {
-		names = append(names, "gelu", "reranker")
+		names = append(names, "gelu", "reranker", "api")
 	}
 	for _, name := range names {
 		data, err := sources.ReadFile("_runtime/" + name + ".go")
@@ -156,16 +156,32 @@ func encoderFiles(files map[string][]byte, p *Plan) error {
 	if !enc.Search {
 		library := map[string][]byte{}
 		for name, data := range files {
-			if strings.HasSuffix(name, ".go") && name != "main.go" {
+			if strings.HasSuffix(name, ".go") {
 				library["ranker/"+name] = bytes.Replace(data, []byte("package main"), []byte("package ranker"), 1)
 			}
 		}
 		maps.Copy(files, library)
-		api, err := sources.ReadFile("_runtime/api.go")
-		if err != nil {
-			return err
-		}
-		files["ranker/api.go"] = bytes.Replace(api, []byte("package main"), []byte("package ranker"), 1)
+		files["ranker/legacy.go"] = []byte(`package ranker
+ import "context"
+ func(m *Model) Run(ctx context.Context,s *Scratch,ids,mask []int64,n int)([]float32,error){
+ return m.RunTokens(ctx,s,ids,mask,n)
+ }`)
 	}
+	if err = tmpl.ExecuteTemplate(&plan, "typed", struct {
+		*Encoder
+		Output string
+	}{enc, fieldNames(p.Outputs)[0]}); err != nil {
+		return err
+	}
+	files["plan_gen.go"] = []byte(plan.String())
+	cmd := "rerank"
+	if enc.Search {
+		cmd = "search"
+	}
+	cli, err := sources.ReadFile("_runtime/main.go")
+	if err != nil {
+		return err
+	}
+	files["cmd/"+cmd+"/main.go"] = bytes.Replace(cli, []byte(`model "model"`), []byte(fmt.Sprintf("model %q", path)), 1)
 	return nil
 }

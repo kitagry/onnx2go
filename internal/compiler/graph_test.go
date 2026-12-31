@@ -105,12 +105,12 @@ func TestOptimize(t *testing.T) {
 		}
 		for _, rows := range []int{1, 3} {
 			inputs := map[string]matrix.Tensor{"x": {Rows: rows, Cols: 2, Data: slices.Repeat([]float32{-2, 3}, rows)}}
-			out, e := prog.Run(inputs)
+			out, e := prog.RunMap(inputs)
 			if e != nil || !slices.Equal(out["a"].Data, slices.Repeat([]float32{0, 3}, rows)) || !slices.Equal(out["y"].Data, slices.Repeat([]float32{6, 16}, rows)) {
 				t.Fatal(out, e)
 			}
 		}
-		if _, e = prog.Run(map[string]matrix.Tensor{"x": {Rows: 1, Cols: 1, Data: []float32{1}}}); e == nil {
+		if _, e = prog.RunMap(map[string]matrix.Tensor{"x": {Rows: 1, Cols: 1, Data: []float32{1}}}); e == nil {
 			t.Fatal("wrong columns")
 		}
 	}
@@ -130,11 +130,11 @@ func TestDynamicMatMul(t *testing.T) {
 		t.Fatal(err)
 	}
 	inputs := map[string]matrix.Tensor{"x": {Rows: 1, Cols: 2, Data: []float32{1, 2}}, "y": {Rows: 1, Cols: 1, Data: []float32{1}}}
-	if _, err = prog.Run(inputs); err == nil {
+	if _, err = prog.RunMap(inputs); err == nil {
 		t.Fatal("inconsistent K")
 	}
 	inputs["y"] = matrix.Tensor{Rows: 2, Cols: 1, Data: []float32{2, 3}}
-	got, err := prog.Run(inputs)
+	got, err := prog.RunMap(inputs)
 	if err != nil || got["z"].Data[0] != 8 {
 		t.Fatal(got, err)
 	}
@@ -167,12 +167,12 @@ func TestConstantBranch(t *testing.T) {
 	if err != nil || len(prog.Steps) != 0 {
 		t.Fatal(prog, err)
 	}
-	out, err := prog.Run(nil)
+	out, err := prog.RunMap(nil)
 	if err != nil || out["z"].Data[0] != 0 {
 		t.Fatal(out, err)
 	}
 	out["z"].Data[0] = 5
-	out, err = prog.Run(nil)
+	out, err = prog.RunMap(nil)
 	if err != nil || out["z"].Data[0] != 0 {
 		t.Fatal("aliased constant", out, err)
 	}

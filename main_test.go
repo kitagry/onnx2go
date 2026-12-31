@@ -1,6 +1,6 @@
 //go:build integration && !e5 && goexperiment.simd && amd64.v3
 
-package main
+package model
 
 import (
 	"bytes"
@@ -57,7 +57,7 @@ func TestRerank(t *testing.T) {
 	if _, err := predict(ctx, model, tok, &scratch, q); !errors.Is(err, context.Canceled) {
 		t.Fatal("canceled request")
 	}
-	if _, err := model.Run(t.Context(), &scratch, []int64{-1}, []int64{1}, 1); err == nil {
+	if _, err := model.RunTokens(t.Context(), &scratch, []int64{-1}, []int64{1}, 1); err == nil {
 		t.Fatal("invalid token")
 	}
 	if _, err := Load("go.mod"); err == nil {
@@ -243,4 +243,12 @@ func TestGatedProjection(t *testing.T) {
 	if !slices.Equal(out, want) || &out[0] != &buf[0] {
 		t.Fatal("in-place gated projection")
 	}
+}
+
+func TestRaw(t *testing.T) {
+	m, err := Load("out/model.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRaw(t, m, Input{InputIds: tokens(1, 2, 3, 1, 2, 0), AttentionMask: tokens(1, 1, 1, 1, 1, 0)}, func(out Output) Tensor[float32] { return out.Logits }, []int{2, 1}, "")
 }

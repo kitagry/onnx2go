@@ -1,6 +1,6 @@
 //go:build integration && !e5 && goexperiment.simd && amd64.v3
 
-package main
+package model
 
 import (
 	"encoding/csv"

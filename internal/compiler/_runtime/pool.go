@@ -48,7 +48,7 @@ func predict(ctx context.Context, model *Model, tok *Tokenizer, scratch *Scratch
 		}
 		return Response{}, context.DeadlineExceeded
 	}
-	v, err := model.Run(ctx, scratch, ids, mask, n)
+	v, err := model.RunTokens(ctx, scratch, ids, mask, n)
 	if err != nil {
 		return Response{}, err
 	}

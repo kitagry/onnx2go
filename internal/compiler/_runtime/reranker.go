@@ -23,8 +23,8 @@ const maxLength, maxBatch, expansion = 256, 10, 8
 const tokenizerHash = "0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062"
 const vocabSize = 102400
 
-func (m *Model) lookup(dst []float32, id, pos int) { copy(dst, m.embed[id*width:(id+1)*width]) }
-func (m *Model) normalize(x []float32)             { norm(x, m.start, x) }
+func (m *Model) lookup(dst []float32, id, pos, _ int) { copy(dst, m.embed[id*width:(id+1)*width]) }
+func (m *Model) normalize(x []float32)                { norm(x, m.start, x) }
 func (l *layer) apply(ctx context.Context, workers int, mask []int64, n int, spans []int, last bool, x, z, y, q []float32) error {
 	if e := ctx.Err(); e != nil {
 		return e

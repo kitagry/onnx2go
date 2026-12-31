@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	model "model"
 	"os"
 )
 
@@ -18,19 +19,23 @@ func run() error {
 	if *vocab == "" || *weights == "" || flag.NArg() != 0 {
 		return errors.New("provide -tokenizer and -weights")
 	}
-	var q Request
+	var q model.Request
 	if err := json.UnmarshalRead(os.Stdin, &q); err != nil {
 		return err
 	}
-	tok, err := TokenizerFrom(*vocab)
+	tok, err := model.TokenizerFrom(*vocab)
 	if err != nil {
 		return err
 	}
-	model, err := Load(*weights)
+	m, err := model.Load(*weights)
 	if err != nil {
 		return err
 	}
-	result, err := predict(context.Background(), model, tok, new(Scratch), q)
+	pool, err := model.NewPool(m, tok, 1)
+	if err != nil {
+		return err
+	}
+	result, err := pool.Predict(context.Background(), q)
 	if err != nil {
 		return err
 	}
