@@ -1,0 +1,10 @@
+/out/
+/*_gen.go
+/.generate-*/
+/onnx2go
+*.onnx
+*.safetensors
+*.bin
+*.json
+__pycache__/
+.venv/

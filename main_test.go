@@ -1,0 +1,151 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"math"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestRerank(t *testing.T) {
+	tok, err := TokenizerFrom(os.Getenv("TOKENIZER"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := Load("out/model.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := Request{"first", []string{"first", "second document", "first"}}
+	var scratch Scratch
+	result, err := rerank(t.Context(), model, tok, &scratch, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := result.Logits
+	if len(v) != 3 || len(result.Scores) != 3 || len(result.Order) != 3 || v[0] != v[2] || v[0] == v[1] || slices.Index(result.Order, 0) > slices.Index(result.Order, 2) {
+		t.Fatal("unexpected ranking")
+	}
+	for i, doc := range q.Docs {
+		single, err := rerank(t.Context(), model, tok, &scratch, Request{q.Query, []string{doc}})
+		if err != nil || !finite(v[i]) || !(math.Abs(float64(single.Logits[0]-v[i])) < 1e-5) || result.Scores[i] != Probability(v[i]) {
+			t.Fatal("batch mismatch", i, err)
+		}
+	}
+	if !slices.Equal(Rank([]float32{1, 2, 2}), []int{1, 2, 0}) {
+		t.Fatal("unstable sort")
+	}
+	if len(tok.Pair("first", strings.Repeat(" document", 300))) != 256 {
+		t.Fatal("truncation")
+	}
+	if _, err := rerank(t.Context(), model, tok, &scratch, Request{}); err == nil {
+		t.Fatal("empty request")
+	}
+	if _, err := rerank(t.Context(), model, tok, &scratch, Request{Docs: make([]string, 11)}); err == nil {
+		t.Fatal("oversized request")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := rerank(ctx, model, tok, &scratch, q); !errors.Is(err, context.Canceled) {
+		t.Fatal("canceled request")
+	}
+	if _, err := model.Run(t.Context(), &scratch, []int64{-1}, []int64{1}, 1); err == nil {
+		t.Fatal("invalid token")
+	}
+	if _, err := Load("go.mod"); err == nil {
+		t.Fatal("invalid weights")
+	}
+	if _, err := TokenizerFrom("go.mod"); err == nil {
+		t.Fatal("invalid tokenizer")
+	}
+}
+
+func TestQueryReuse(t *testing.T) {
+	tok, err := TokenizerFrom(os.Getenv("TOKENIZER"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := Request{strings.Repeat(" query", 200), []string{strings.Repeat(" document", 300), "short", strings.Repeat(" text", 90), "short"}}
+	ids, mask, n := tok.batch(t.Context(), q)
+	if n != 256 {
+		t.Fatal("expected a truncated pair")
+	}
+	for i, doc := range q.Docs {
+		single := tok.Pair(q.Query, doc)
+		if !slices.Equal(ids[i*n:i*n+len(single)], single) {
+			t.Fatal("query changed", i)
+		}
+		for j, m := range mask[i*n : (i+1)*n] {
+			if (m == 1) != (j < len(single)) {
+				t.Fatal("incorrect mask", i, j)
+			}
+		}
+	}
+	extra := func(count int) float64 {
+		docs := make([]string, count)
+		allocs := func(query string) float64 {
+			return testing.AllocsPerRun(3, func() { tok.batch(t.Context(), Request{query, docs}) })
+		}
+		return allocs(q.Query) - allocs("")
+	}
+	single, ten := extra(1), extra(10)
+	if ten > single+10 {
+		t.Fatalf("extra query allocations for one and ten documents: %v, %v", single, ten)
+	}
+}
+
+func TestReference(t *testing.T) {
+	if os.Getenv("REFERENCE") != "1" {
+		t.Skip("set REFERENCE=1 to compare against Python")
+	}
+	tok, err := TokenizerFrom(os.Getenv("TOKENIZER"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := Load("out/model.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := Request{"\u96e8\u306e\u65e5 \u306e\u904a\u3073\u5834", []string{
+		"\u5c4b\u5185\u3067\u904a\u3079\u307e\u3059\u3002",
+		"\u6674\u308c",
+		strings.Repeat("\u5c0f\u96e8\u3067\u3059\u3002", 90),
+	}}
+	raw, err := json.Marshal(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "python", "reference.py")
+	cmd.Stdin = bytes.NewReader(raw)
+	cmd.Stderr = os.Stderr
+	data, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref struct {
+		IDs, Mask []int64
+		Logits    []float64
+	}
+	if err = json.Unmarshal(data, &ref); err != nil {
+		t.Fatal(err)
+	}
+	ids, mask, _ := tok.batch(t.Context(), q)
+	if !slices.Equal(ids, ref.IDs) || !slices.Equal(mask, ref.Mask) {
+		t.Fatal("tokenization mismatch")
+	}
+	got, err := rerank(t.Context(), model, tok, new(Scratch), q)
+	if err != nil || len(got.Logits) != len(q.Docs) || len(ref.Logits) != len(q.Docs) {
+		t.Fatal("invalid inference result", err)
+	}
+	for i, v := range ref.Logits {
+		if math.IsInf(v, 0) || math.IsNaN(v) || !finite(got.Logits[i]) || math.Abs(float64(got.Logits[i])-v) > 1e-5+1e-4*math.Abs(v) {
+			t.Fatal("logit mismatch", i)
+		}
+	}
+}
