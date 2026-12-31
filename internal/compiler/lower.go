@@ -2,7 +2,7 @@ package compiler
 
 import (
 	"fmt"
-	"onnx2go/internal/compiler/matrix"
+	"github.com/kitagry/onnx2go/internal/compiler/matrix"
 )
 
 func Lower(p *Plan, optimize bool) (matrix.Program, error) {

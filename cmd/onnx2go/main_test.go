@@ -8,8 +8,18 @@ import (
 	"testing"
 
 	"github.com/gogo/protobuf/proto"
-	c "onnx2go/internal/compiler"
+	c "github.com/kitagry/onnx2go/internal/compiler"
 )
+
+func TestInstallPath(t *testing.T) {
+	const path = "github.com/kitagry/onnx2go"
+	cmd := exec.Command("go", "list", "-mod=readonly", "-f", "{{.Module.Main}} {{.Name}}", path+"/cmd/onnx2go")
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "true main" {
+		t.Fatalf("go list: %s (%v)", out, err)
+	}
+}
 
 func TestGenerate(t *testing.T) {
 	dir := t.TempDir()
