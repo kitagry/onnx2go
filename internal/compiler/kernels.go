@@ -24,13 +24,13 @@ func loadVec(x []float32) vector{return archsimd.LoadFloat32x%d(x)}
 func splat(x float32)vector{return archsimd.BroadcastFloat32x%d(x)}
 func nearest(x vector)vector{return x.%s}
 func pow2(n vector)vector{return n.Add(splat(127)).ConvertToInt32().ShiftAllLeft(23).AsFloat32x%d()}
-func vectorAV(src,scores,dst []float32){`, target, lanes, lanes, lanes, lanes, round, lanes)
+func vectorAV(values [][headWidth]float32,scores,dst []float32){`, target, lanes, lanes, lanes, lanes, round, lanes)
 	for j := 0; j < head; j += lanes {
 		e.line("var v%d vector", j)
 	}
-	e.line("for i,a:=range scores{x:=splat(a)")
+	e.line("for i,a:=range scores{row:=&values[i];x:=splat(a)")
 	for j := 0; j < head; j += lanes {
-		e.line("v%d=x.MulAdd(loadVec(src[i*%d+%d+%d:]),v%d)", j, 3*width, 2*width, j, j)
+		e.line("v%d=x.MulAdd(loadVec(row[%d:]),v%d)", j, j, j)
 	}
 	e.line("}")
 	for j := 0; j < head; j += lanes {
