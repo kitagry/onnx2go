@@ -84,7 +84,9 @@ echo "$request" | search/search -tokenizer "$E5_TOKENIZER" -weights search/out/e
 
 ## Concurrent encoder requests
 
-In the generated command package, call `NewPool(model, tokenizer, workers)` once and share the pool across goroutines. Each `pool.Predict(ctx, request)` runs in the calling goroutine with exclusive scratch space. The worker count bounds active requests. Each slot retains its largest scratch buffer. Canceling the context interrupts a wait or stops inference at the next cancellation check.
+In the generated command package, call `NewPool(model, tokenizer, workers)` once and share the pool across goroutines. Each `pool.Predict(ctx, request)` has exclusive scratch space. The worker count bounds active requests. Each slot retains its largest scratch buffer. Canceling the context interrupts a wait or stops inference at the next cancellation check.
+
+A single inference splits projection rows and attention heads across up to four goroutines, including the caller. The limit is `GOMAXPROCS` divided by pool slots (at least one), with at least 64 active rows per goroutine for parallel execution. Direct calls with a fresh `Scratch` use the same policy with one slot. Separate pools have independent budgets.
 
 ## Verification
 

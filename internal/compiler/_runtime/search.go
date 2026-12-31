@@ -44,10 +44,24 @@ func addBias(dst, bias, skip []float32) {
 		}
 	}
 }
-func (l layer) apply(ctx context.Context, mask []int64, n int, spans []int, _ bool, x, z, y, q []float32) error {
+func (l *layer) apply(ctx context.Context, workers int, mask []int64, n int, spans []int, _ bool, x, z, y, q []float32) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	l.projectRows(workers, x, z, q)
+	offset := 0
+	for i, size := range spans {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		attention(workers, q[3*offset:], z[offset:], mask[i*n:i*n+size], false, false, !miniLM)
+		offset += size * width
+	}
+
+	l.feedRows(ctx, workers, x, z, y, q)
+	return ctx.Err()
+}
+func (l layer) project(x, _, q []float32) {
 	qkv(x, l.q, nil, q)
 	addBias(q[:3*len(x)], l.qBias, nil)
 	if miniLM {
@@ -59,19 +73,13 @@ func (l layer) apply(ctx context.Context, mask []int64, n int, spans []int, _ bo
 			}
 		}
 	}
-	offset := 0
-	for i, size := range spans {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		attend(q[3*offset:], z[offset:], mask[i*n:i*n+size], false, false, !miniLM)
-		offset += size * width
-	}
+}
+func (l layer) feedForward(ctx context.Context, x, z, y, q []float32) {
 	proj(z, l.p, nil, y)
 	addBias(y, l.pBias, x)
 	normalize(y, l.pre, l.preBias, y)
-	if err := ctx.Err(); err != nil {
-		return err
+	if ctx.Err() != nil {
+		return
 	}
 	wi(y, l.a, nil, q)
 	addBias(q, l.aBias, nil)
@@ -81,7 +89,6 @@ func (l layer) apply(ctx context.Context, mask []int64, n int, spans []int, _ bo
 	wo(q, l.b, nil, x)
 	addBias(x, l.bBias, y)
 	normalize(x, l.scale, l.scaleBias, x)
-	return nil
 }
 
 func meanPool(x []float32, spans []int, mask []int64, n int) ([]float32, error) {

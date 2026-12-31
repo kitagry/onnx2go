@@ -20,8 +20,9 @@
 		}
 	}
 	m.normalize(x)
+ workers:=s.parallelism(total)
 	for i := range m.layers {
-		if err := m.layers[i].apply(ctx, mask, n, spans, {{if .Search}}false{{else}}i == len(m.layers)-1{{end}}, x, z, y, q); err != nil {
+		if err := m.layers[i].apply(ctx, workers, mask, n, spans, {{if .Search}}false{{else}}i == len(m.layers)-1{{end}}, x, z, y, q); err != nil {
 			return nil, err
 		}
 	}

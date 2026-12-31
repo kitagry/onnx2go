@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -167,4 +168,60 @@ func TestNormalizeInPlace(t *testing.T) {
 			t.Fatal("normalization mismatch")
 		}
 	}
+}
+
+func TestParallelInference(t *testing.T) {
+	old := runtime.GOMAXPROCS(4)
+	defer runtime.GOMAXPROCS(old)
+	files, err := filepath.Glob("out/*.bin")
+	if err != nil || len(files) != 1 {
+		t.Fatal(err)
+	}
+	m, err := Load(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 127
+	ids, mask := make([]int64, n*3), make([]int64, n*3)
+	for i := range ids {
+		ids[i] = int64(i % 80)
+		if i%11 != 1 {
+			mask[i] = 1
+		}
+	}
+	var want []float32
+	for _, slots := range []int{4, 2, 1, 8} {
+		p, err := NewPool(m, new(Tokenizer), slots)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := <-p.free
+		if got := s.parallelism(len(ids)); got != max(1, 4/slots) || s.parallelism(4) != 1 {
+			t.Fatal(slots, got)
+		}
+		got, err := m.Run(t.Context(), s, ids, mask, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == nil {
+			want = got
+		} else if !reflect.DeepEqual(got, want) {
+			t.Fatal("parallel output", slots)
+		}
+	}
+}
+
+func TestParallelPanic(t *testing.T) {
+	var done [4]bool
+	defer func() {
+		if recover() != "worker" || done != [4]bool{true, true, true, true} {
+			t.Fatal("workers must finish before panic propagation")
+		}
+	}()
+	parallel(4, 4, func(i, _ int) {
+		done[i] = true
+		if i == 2 {
+			panic("worker")
+		}
+	})
 }
