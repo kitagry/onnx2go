@@ -7,6 +7,8 @@ import tempfile
 import numpy as np
 import onnx
 
+from graph import Linear, analyze
+
 OUT = Path("out")
 
 
@@ -33,7 +35,7 @@ def publish(stage):
         raise
 
 
-def tiled_kernel(name, k, n, lanes):
+def tiled_kernel(name, k, n, lanes, residual):
     height, width = 4, 16
     unroll = lanes // 8
     vec = f"Float32x{lanes}"
@@ -63,21 +65,21 @@ def tiled_kernel(name, k, n, lanes):
     for a, b in accum:
         idx = f"(i+{a})*{n}+j+{b*lanes}"
         value = f"c{a}_{b}"
-        if name in ("wo", "proj"):
+        if residual:
             value += f".Add(archsimd.Load{vec}(r[{idx}:]))"
         code.append(f"{value}.Store(y[{idx}:])")
     code.extend(["}", "}", "}"])
     return "\n".join(code)
 
 
-def attention(lanes):
+def attention(lanes, width, head):
     code = ["func vectorAV(src,scores,dst []float32){"]
-    offsets = range(0, 64, lanes)
+    offsets = range(0, head, lanes)
     for j in offsets:
         code.append(f"var v{j} vector")
     code.append("for i,a:=range scores { x:=splat(a)")
     for j in offsets:
-        code.append(f"v{j}=x.MulAdd(loadVec(src[i*768+512+{j}:]),v{j})")
+        code.append(f"v{j}=x.MulAdd(loadVec(src[i*{3*width}+{2*width}+{j}:]),v{j})")
     code.append("}")
     for j in offsets:
         code.append(f"v{j}.Store(dst[{j}:])")
@@ -85,10 +87,10 @@ def attention(lanes):
     return "\n".join(code)
 
 
-def kernels(arch):
+def kernels(arch, ir):
     target = "amd64.v3 && !amd64.v4" if arch == "v3" else "amd64.v4"
     lanes = 8 if arch == "v3" else 16
-    prefix = f"""//go:build goexperiment.simd && {target}
+    prefix = f"""//go:build goexperiment.simd && {target} && {tag(ir)}
 
 package main
 import "simd/archsimd"
@@ -99,33 +101,19 @@ func splat(x float32)vector{{return archsimd.BroadcastFloat32x{lanes}(x)}}
 func nearest(x vector)vector{{return x.{"Round()" if arch == "v3" else "RoundScaled(0)"}}}
 func pow2(n vector) vector{{return n.Add(splat(127)).ConvertToInt32().ShiftAllLeft(23).AsFloat32x{lanes}()}}
 """
-    parts = [prefix, attention(lanes)]
-    for name, k, n in [("qkv", 256, 768), ("proj", 256, 256), ("wi", 256, 2048),
-                       ("wo", 1024, 256), ("dense", 256, 256)]:
-        parts.append(tiled_kernel(name, k, n, lanes))
+    parts = [prefix, attention(lanes, ir.width, ir.width // ir.heads)]
+    first = ir.layers[0]
+    ops = dict(qkv=first.qkv, proj=first.proj, wi=first.wi, wo=first.wo)
+    if ir.classifier:
+        ops["dense"] = ir.classifier[1]
+    for name, op in ops.items():
+        residual = name in ("wo", "proj") and not op.biases
+        parts.append(tiled_kernel(name, *op.shape, lanes, residual))
     return "\n".join(parts)
 
 
-EMBED = """func (m *Model) Run(ctx context.Context, s *Scratch, ids, mask []int64, n int) ([]float32, error) {
-    if n < 1 || n > 256 || len(ids) != len(mask) || len(ids) == 0 || len(ids)%n != 0 || len(ids) > 2560 {
-        return nil, errors.New("shape")
-    }
-    batch := len(ids) / n
-    spans,total:=layout(mask,n)
-    r := (total + 3) / 4 * 4 * 256
-    if cap(s.buf) < 15*r {
-        s.buf = make([]float32, 15*r)
-    }
-    buf := s.buf[:15*r]
-    clear(buf[:r])
-    x, z, y, q, g := buf[:r], buf[r:2*r], buf[2*r:3*r], buf[3*r:11*r], buf[11*r:]
-    pos:=0
-    for i, id := range ids {
-        if id < 0 || id >= 102400 || mask[i] < 0 || mask[i] > 1 {
-            return nil, errors.New("token or mask")
-        }
-        if i%n<spans[i/n]{copy(x[pos:], m.embed[id*256:(id+1)*256]);pos+=256}
-    }"""
+def tag(ir):
+    return "e5" if ir.embedding_only else "!e5"
 
 
 FINAL = """for i := range batch {
@@ -153,97 +141,132 @@ CLASSIFY = """out := make([]float32, batch)
         }
     }
     return out, ctx.Err()
-}"""
+"""
 
 
-def verify(graph):
-    nodes = b"".join(n.SerializeToString(deterministic=True) for n in graph.node)
-    if hashlib.sha256(nodes).hexdigest() != "bb6f1bcdcd5e37bb9bdfff738ec814ae3e38059301b8c11e6078b57533d7db53":
-        raise ValueError("unsupported node, connection or attribute")
+class Weights:
+    def __init__(self, graph, out):
+        self.tensors = {t.name: t for t in graph.initializer}
+        self.out = out
+        self.digest = hashlib.sha256()
+        self.refs = {}
 
-
-def execution(graph, residuals):
-    steps = {0: EMBED, 3: "norm(x,m.start,x)", 818: FINAL, 820: DENSE,
-             821: GELU, 824: "norm(y[:batch*256],m.hn,z)", 825: CLASSIFY}
-    for i, node in enumerate(residuals):
-        steps[node] = f"if err:=m.layers[{i}].apply(ctx,mask,n,spans,{str(i==len(residuals)-1).lower()},x,z,y,q,g);err!=nil{{return nil,err}}"
-    return "\n".join(steps[i] for i in range(len(graph.node)) if i in steps)
-
-
-def plan(graph, path):
-    tensors = {t.name: t for t in graph.initializer}
-    offset = 0
-    digest = hashlib.sha256()
-
-    def weight(index, arg=1):
-        nonlocal offset
-        node = graph.node[index]
-        data = onnx.numpy_helper.to_array(tensors[node.input[arg]])
-        if not np.isfinite(data).all():
-            raise ValueError(node.name)
-        if node.op_type == "MatMul":
+    def ref(self, keys, pack=False):
+        if not keys:
+            return "nil"
+        if isinstance(keys, str):
+            keys = (keys,)
+        if (keys, pack) in self.refs:
+            return self.refs[keys, pack]
+        arrays = [onnx.numpy_helper.to_array(self.tensors[key]) for key in keys]
+        data = arrays[0] if len(keys) == 1 else np.concatenate(arrays, axis=-1)
+        if data.dtype != np.float32 or not np.isfinite(data).all():
+            raise ValueError(f"expected finite FP32 weights: {keys}")
+        if pack:
             k, n = data.shape
             data = data.reshape(k, n//16, 16).transpose(1, 0, 2)
-        raw = data.astype("<f4").tobytes()
-        out.write(raw)
-        digest.update(raw)
-        start = offset
-        offset += data.size
-        return f"w[{start}:{offset}]"
+        start = self.out.tell()//4
+        raw = data.astype("<f4", copy=False).tobytes()
+        self.out.write(raw)
+        self.digest.update(raw)
+        ref = f"w[{start}:{start+data.size}]"
+        self.refs[keys, pack] = ref
+        return ref
 
+    def layer(self, layer):
+        params = {}
+        # Keep the original reranker binary layout.
+        for key, op in (("pre", layer.attention_norm), ("q", layer.qkv), ("p", layer.proj),
+                        ("scale", layer.ffn_norm), ("a", layer.wi), ("b", layer.wo)):
+            if isinstance(op, Linear):
+                params[key] = self.ref(op.weights, True)
+                if op.biases:
+                    params[key+"Bias"] = self.ref(op.biases)
+            elif op:
+                params[key] = self.ref(op[0])
+                if len(op) == 2:
+                    params[key+"Bias"] = self.ref(op[1])
+        if layer.rotary:
+            params["freq"] = self.ref(layer.rotary)
+            params["local"] = str(layer.local).lower()
+        return "{" + ",".join(f"{k}:{v}" for k, v in params.items()) + "}"
+
+
+def plan(ir, graph, path):
     with path.open("wb") as out:
-        rope = {i: weight(i, 0) for i in (27, 115)}
-        producers = {v: i for i, node in enumerate(graph.node) for v in node.output}
-        residuals = []
-        fields = [weight(0, 0), weight(3), weight(818), weight(820), weight(824),
-                  weight(825), weight(825, 2)]
-        matrices = [i for i, n in enumerate(graph.node) if n.op_type == "MatMul" and n.input[1] in tensors]
-        layers = []
-        for i in range(10):
-            q, p, a, b = matrices[4*i:4*i+4]
-            mask, = [v for node in graph.node[q:p] for v in node.input
-                     if v in (graph.node[92].output[0], graph.node[136].output[0])]
-            local = mask == graph.node[136].output[0]
-            stack = [p]
-            seen = set()
-            while stack:
-                j = stack.pop()
-                if j == q or j in seen or j in residuals or j in (92, 136):
-                    continue
-                seen.add(j)
-                stack.extend(producers[v] for v in graph.node[j].input if v in producers)
-            freq, = seen.intersection(rope)
-            if graph.node[b+1].input[0] != graph.node[p+1].output[0]:
-                raise ValueError("residual")
-            residuals.append(b+1)
-            args = [weight(q-7) if i else "nil", weight(q), weight(p), weight(a-1),
-                    weight(a), weight(b), rope[freq], str(local).lower()]
-            layers.append("{" + ",".join(args) + "}")
-    return f"""//go:build goexperiment.simd && amd64.v3
+        weights = Weights(graph, out)
+        for layer in ir.layers:
+            if layer.rotary:
+                weights.ref(layer.rotary)
+        fields = [weights.ref(key) for key in (*ir.embedding, *ir.initial_norm)]
+        for param in ir.classifier:
+            fields.append(weights.ref(param.weights, True) if isinstance(param, Linear)
+                          else weights.ref(param))
+        layers = [weights.layer(layer) for layer in ir.layers]
+        count = out.tell()//4
+        vocab = weights.tensors[ir.embedding[0]].dims[0]
+    tail = "return pool(x, spans, mask,n)" if ir.embedding_only else "\n".join(
+        (FINAL, DENSE, GELU, "norm(y[:batch*width],m.hn,z)", CLASSIFY))
+    last = "false" if ir.embedding_only else "i==len(m.layers)-1"
+    return f"""//go:build goexperiment.simd && amd64.v3 && {tag(ir)}
 
 package main
 import ("context";"errors")
-const count = {offset}
-const checksum = "{digest.hexdigest()}"
+const count = {count}
+const checksum = "{weights.digest.hexdigest()}"
+const width = {ir.width}
+const headWidth = {ir.width // ir.heads}
+const epsilon = {ir.epsilon}
+const vocabulary = {vocab}
+
 func bind(w []float32)*Model{{
-return &Model{{{','.join(fields)},[10]layer{{{','.join(layers)}}}}}
+return &Model{{{','.join(fields)},[]layer{{{','.join(layers)}}}}}
 }}
-{execution(graph, residuals)}
+
+func(m *Model)Run(ctx context.Context,s *Scratch,ids,mask []int64,n int)([]float32,error){{
+    if n<1 || n>maxLength || len(ids)!=len(mask) || len(ids)==0 || len(ids)%n!=0 || len(ids)/n>maxBatch{{
+        return nil,errors.New("invalid input shape")
+    }}
+    spans,total:=layout(mask,n)
+    r:=(total+3)/4*4*width
+    buf:=s.space(r)
+    x,z,y,q,g:=buf[:r],buf[r:2*r],buf[2*r:3*r],buf[3*r:3*r+expansion*r],buf[3*r+expansion*r:]
+    pos:=0
+    for i,id:=range ids{{
+        if id<0 || id>=vocabulary || mask[i]<0 || mask[i]>1{{return nil,errors.New("invalid token or mask")}}
+        if i%n<spans[i/n]{{m.lookup(x[pos:pos+width],int(id),i%n);pos+=width}}
+    }}
+    m.normalize(x)
+    for i:=range m.layers{{
+        if err:=m.layers[i].apply(ctx,mask,n,spans,{last},x,z,y,q,g);err!=nil{{return nil,err}}
+    }}
+    if err:=ctx.Err();err!=nil{{return nil,err}}
+    {"batch:=len(spans)" if ir.classifier else ""}
+    {tail}
+}}
 """
 
 
 def generate(path):
     raw = Path(path).read_bytes()
-    if hashlib.sha256(raw).hexdigest() != "4d668ba88cd62107b6d8c0365313ac4d76030873a0ed99dcbfd5c1636f26ada8":
-        raise ValueError("unsupported ONNX graph or weights")
-    graph = onnx.load_from_string(raw).graph
-    verify(graph)
+    digest = hashlib.sha256(raw).hexdigest()
+    model = onnx.load_from_string(raw)
+    del raw
+    ir = analyze(model)
+    if ir.embedding_only:
+        expected = "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665"
+        prefix, binary = "e5_", "e5.bin"
+    else:
+        expected = "4d668ba88cd62107b6d8c0365313ac4d76030873a0ed99dcbfd5c1636f26ada8"
+        prefix, binary = "", "model.bin"
+    if digest != expected:
+        raise ValueError("unsupported revision: graph attributes or weights differ")
     with tempfile.TemporaryDirectory(dir=".", prefix=".generate-") as tmp:
         stage = Path(tmp)
-        (stage / "out").mkdir()
-        (stage / "plan_gen.go").write_text(plan(graph, stage / "out/model.bin"))
+        (stage / OUT).mkdir()
+        (stage / f"{prefix}plan_gen.go").write_text(plan(ir, model.graph, stage / OUT / binary))
         for arch in ("v3", "v4"):
-            (stage / f"{arch}_gen.go").write_text(kernels(arch))
+            (stage / f"{prefix}{arch}_gen.go").write_text(kernels(arch, ir))
         subprocess.run(["gofmt", "-w", *stage.glob("*.go")], check=True)
         publish(stage)
 

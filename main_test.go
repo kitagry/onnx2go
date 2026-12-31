@@ -1,3 +1,5 @@
+//go:build !e5
+
 package main
 
 import (
@@ -24,7 +26,7 @@ func TestRerank(t *testing.T) {
 	}
 	q := Request{"first", []string{"first", "second document", "first"}}
 	var scratch Scratch
-	result, err := rerank(t.Context(), model, tok, &scratch, q)
+	result, err := predict(t.Context(), model, tok, &scratch, q)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +35,7 @@ func TestRerank(t *testing.T) {
 		t.Fatal("unexpected ranking")
 	}
 	for i, doc := range q.Docs {
-		single, err := rerank(t.Context(), model, tok, &scratch, Request{q.Query, []string{doc}})
+		single, err := predict(t.Context(), model, tok, &scratch, Request{q.Query, []string{doc}})
 		if err != nil || !finite(v[i]) || !(math.Abs(float64(single.Logits[0]-v[i])) < 1e-5) || result.Scores[i] != Probability(v[i]) {
 			t.Fatal("batch mismatch", i, err)
 		}
@@ -44,15 +46,15 @@ func TestRerank(t *testing.T) {
 	if len(tok.Pair("first", strings.Repeat(" document", 300))) != 256 {
 		t.Fatal("truncation")
 	}
-	if _, err := rerank(t.Context(), model, tok, &scratch, Request{}); err == nil {
+	if _, err := predict(t.Context(), model, tok, &scratch, Request{}); err == nil {
 		t.Fatal("empty request")
 	}
-	if _, err := rerank(t.Context(), model, tok, &scratch, Request{Docs: make([]string, 11)}); err == nil {
+	if _, err := predict(t.Context(), model, tok, &scratch, Request{Docs: make([]string, 11)}); err == nil {
 		t.Fatal("oversized request")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := rerank(ctx, model, tok, &scratch, q); !errors.Is(err, context.Canceled) {
+	if _, err := predict(ctx, model, tok, &scratch, q); !errors.Is(err, context.Canceled) {
 		t.Fatal("canceled request")
 	}
 	if _, err := model.Run(t.Context(), &scratch, []int64{-1}, []int64{1}, 1); err == nil {
@@ -139,7 +141,7 @@ func TestReference(t *testing.T) {
 	if !slices.Equal(ids, ref.IDs) || !slices.Equal(mask, ref.Mask) {
 		t.Fatal("tokenization mismatch")
 	}
-	got, err := rerank(t.Context(), model, tok, new(Scratch), q)
+	got, err := predict(t.Context(), model, tok, new(Scratch), q)
 	if err != nil || len(got.Logits) != len(q.Docs) || len(ref.Logits) != len(q.Docs) {
 		t.Fatal("invalid inference result", err)
 	}

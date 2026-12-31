@@ -21,6 +21,7 @@ type Tokenizer struct {
 	special [256][]string
 	limit   int
 	penalty float64
+	chars   []byte
 }
 
 func TokenizerFrom(path string) (*Tokenizer, error) {
@@ -28,10 +29,15 @@ func TokenizerFrom(path string) (*Tokenizer, error) {
 	if e != nil {
 		return nil, e
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(data)) != "0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062" {
+	if fmt.Sprintf("%x", sha256.Sum256(data)) != tokenizerHash {
 		return nil, errors.New("unsupported tokenizer")
 	}
 	var cfg struct {
+		Normalizer struct {
+			Normalizers []struct {
+				Table []byte `json:"precompiled_charsmap"`
+			} `json:"normalizers"`
+		} `json:"normalizer"`
 		Model struct {
 			Vocab [][2]jsontext.Value `json:"vocab"`
 		} `json:"model"`
@@ -42,10 +48,13 @@ func TokenizerFrom(path string) (*Tokenizer, error) {
 	if e = json.Unmarshal(data, &cfg); e != nil {
 		return nil, e
 	}
-	if len(cfg.Model.Vocab) != 102400 {
+	if len(cfg.Model.Vocab) != vocabSize {
 		return nil, errors.New("wrong vocabulary")
 	}
-	t := &Tokenizer{vocab: make(map[string]piece, 102400)}
+	t := &Tokenizer{vocab: make(map[string]piece, vocabSize)}
+	if len(cfg.Normalizer.Normalizers) > 0 {
+		t.chars = cfg.Normalizer.Normalizers[0].Table
+	}
 	for i, a := range cfg.Model.Vocab {
 		var key string
 		var score float64
@@ -74,7 +83,7 @@ func (t *Tokenizer) encode(s string) []int64 {
 				continue
 			}
 			if start < i {
-				out = t.segment(strings.ReplaceAll(s[start:i], " ", "▁"), out)
+				out = t.text(s[start:i], out)
 			}
 			out = append(out, t.vocab[k].id)
 			start = i + len(k)
@@ -83,7 +92,7 @@ func (t *Tokenizer) encode(s string) []int64 {
 		}
 	}
 	if start < len(s) {
-		out = t.segment(strings.ReplaceAll(s[start:], " ", "▁"), out)
+		out = t.text(s[start:], out)
 	}
 	return out
 }
@@ -115,8 +124,14 @@ func (t *Tokenizer) segment(s string, out []int64) []int64 {
 	start := len(out)
 	for i := len(s); i > 0; i = dp[i].prev {
 		if dp[i].id < 0 {
-			for j := i - 1; j >= dp[i].prev; j-- {
-				out = append(out, 15+int64(s[j]))
+			if len(t.chars) > 0 {
+				if len(out) == start || out[len(out)-1] != 3 {
+					out = append(out, 3)
+				}
+			} else {
+				for j := i - 1; j >= dp[i].prev; j-- {
+					out = append(out, 15+int64(s[j]))
+				}
 			}
 		} else {
 			out = append(out, dp[i].id)
@@ -126,23 +141,4 @@ func (t *Tokenizer) segment(s string, out []int64) []int64 {
 		out[i], out[j] = out[j], out[i]
 	}
 	return out
-}
-func (t *Tokenizer) Pair(query, doc string) []int64 {
-	return pair(t.encode(query), t.encode(doc))
-}
-
-func pair(a, b []int64) []int64 {
-	for len(a)+len(b) > 252 {
-		if len(a) > len(b) {
-			a = a[:len(a)-1]
-		} else {
-			b = b[:len(b)-1]
-		}
-	}
-	ids := make([]int64, 1, 4+len(a)+len(b))
-	ids[0] = 1
-	ids = append(ids, a...)
-	ids = append(ids, 2, 1)
-	ids = append(ids, b...)
-	return append(ids, 2)
 }

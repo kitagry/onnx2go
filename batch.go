@@ -4,9 +4,7 @@ package main
 
 import (
 	"cmp"
-	"context"
 	"slices"
-	"time"
 )
 
 type Request struct {
@@ -14,20 +12,7 @@ type Request struct {
 	Docs  []string
 }
 
-func (t *Tokenizer) batch(ctx context.Context, q Request) (ids, mask []int64, n int) {
-	deadline, limited := ctx.Deadline()
-	rows := make([][]int64, len(q.Docs))
-	var query []int64
-	for i, d := range q.Docs {
-		if ctx.Err() != nil || limited && !time.Now().Before(deadline) {
-			return nil, nil, 0
-		}
-		if i == 0 {
-			query = t.encode(q.Query)
-		}
-		rows[i] = pair(query, t.encode(d))
-		n = max(n, len(rows[i]))
-	}
+func padded(rows [][]int64, n int, pad int64) (ids, mask []int64, size int) {
 	ids = make([]int64, n*len(rows))
 	mask = make([]int64, len(ids))
 	for i, row := range rows {
@@ -37,11 +22,11 @@ func (t *Tokenizer) batch(ctx context.Context, q Request) (ids, mask []int64, n 
 				ids[idx] = row[j]
 				mask[idx] = 1
 			} else {
-				ids[idx] = 3
+				ids[idx] = pad
 			}
 		}
 	}
-	return
+	return ids, mask, n
 }
 func Rank(v []float32) []int {
 	order := make([]int, len(v))

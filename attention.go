@@ -4,15 +4,6 @@ package main
 
 import "math"
 
-func rotate(x, sin, cos []float32) {
-	const scale = float32(0.3535533905932738)
-	for j := range 32 {
-		a, b := x[j], x[j+32]
-		x[j] = (a*cos[j] - b*sin[j]) * scale
-		x[j+32] = (b*cos[j+32] + a*sin[j+32]) * scale
-	}
-}
-
 func expNegative(x vector) vector {
 	u := x.Max(splat(-87))
 	n := nearest(u.Mul(splat(math.Log2E)))
@@ -47,46 +38,39 @@ func softmax(scores []float32, n int) {
 	}
 }
 
-func finite(x float32) bool { return math.Float32bits(x)&0x7f800000 != 0x7f800000 }
-func norm(x, scale, y []float32) {
-	for i := 0; i < len(x); i += 256 {
+func finite(x float32) bool      { return math.Float32bits(x)&0x7f800000 != 0x7f800000 }
+func norm(x, scale, y []float32) { normalize(x, scale, nil, y) }
+func normalize(x, scale, bias, y []float32) {
+	for i := 0; i < len(x); i += width {
 		var mean, sq float32
-		for _, v := range x[i : i+256] {
+		for _, v := range x[i : i+width] {
 			mean += v
 		}
-		mean /= 256
-		for j, v := range x[i : i+256] {
+		mean /= width
+		for j, v := range x[i : i+width] {
 			d := v - mean
 			y[i+j] = d
 			sq += d * d
 		}
-		den := float32(math.Sqrt(float64(sq/256 + 1e-5)))
-		for j, v := range y[i : i+256] {
+		den := float32(math.Sqrt(float64(sq/width + epsilon)))
+		for j, v := range y[i : i+width] {
 			y[i+j] = v / den * scale[j]
+			if bias != nil {
+				y[i+j] += bias[j]
+			}
 		}
 	}
 }
 
-func (l layer) attention(q, y []float32, mask []int64, last bool) {
-	var sin, cos [64]float32
-	var keys [64 * 256]float32
-	var scores [256]float32
+func attend(q, y []float32, mask []int64, last, local, scale bool) {
+	var keys [headWidth * maxLength]float32
+	var scores [maxLength]float32
 	n := len(mask)
 	stride := (n + lanes - 1) / lanes * lanes
-	for j := range n {
-		for d, f := range l.freq {
-			s, c := math.Sincos(float64(float32(j) * f))
-			sin[d], sin[d+32] = float32(s), float32(s)
-			cos[d], cos[d+32] = float32(c), float32(c)
-		}
-		for h := 0; h < 512; h += 64 {
-			rotate(q[j*768+h:], sin[:], cos[:])
-		}
-	}
-	for h := 0; h < 256; h += 64 {
+	for h := 0; h < width; h += headWidth {
 		src := q[h:]
 		for j := range n {
-			for d, k := range src[j*768+256 : j*768+320] {
+			for d, k := range src[j*3*width+width : j*3*width+width+headWidth] {
 				keys[d*stride+j] = k
 			}
 		}
@@ -94,16 +78,19 @@ func (l layer) attention(q, y []float32, mask []int64, last bool) {
 			if last && j > 0 {
 				break
 			}
-			row := src[j*768 : j*768+64]
+			row := src[j*3*width : j*3*width+headWidth]
 			for k := 0; k < stride; k += lanes {
 				var v vector
 				for d, a := range row {
 					v = splat(a).MulAdd(loadVec(keys[d*stride+k:]), v)
 				}
+				if scale {
+					v = v.Div(splat(float32(math.Sqrt(headWidth))))
+				}
 				v.Store(scores[k:])
 			}
 			for k, m := range mask {
-				if m == 0 || l.local && (k > j+64 || j > k+64) {
+				if m == 0 || local && (k > j+64 || j > k+64) {
 					scores[k] = -math.MaxFloat32
 				}
 			}
@@ -111,7 +98,7 @@ func (l layer) attention(q, y []float32, mask []int64, last bool) {
 				scores[k] = -math.MaxFloat32
 			}
 			softmax(scores[:stride], n)
-			vectorAV(src, scores[:n], y[j*256+h:])
+			vectorAV(src, scores[:n], y[j*width+h:])
 		}
 	}
 }
