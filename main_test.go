@@ -151,3 +151,37 @@ func TestReference(t *testing.T) {
 		}
 	}
 }
+
+func TestRotateBatch(t *testing.T) {
+	spans := []int{2, 1, 3}
+	freq := make([]float32, 32)
+	for i := range freq {
+		freq[i] = float32(i+1) / 31
+	}
+	q := make([]float32, 8*768)
+	for i := range q {
+		q[i] = float32(i%37 - 15)
+	}
+	want := slices.Clone(q)
+	pos := 0
+	for _, length := range spans {
+		for j := range length {
+			const scale = float32(0.3535533905932738)
+			for h := 0; h < 512; h += 64 {
+				for d, f := range freq {
+					s, c := math.Sincos(float64(float32(j) * f))
+					sin, cos := float32(s), float32(c)
+					i := pos*768 + h + d
+					a, b := q[i], q[i+32]
+					want[i] = (float32(a*cos) - float32(b*sin)) * scale
+					want[i+32] = float32(math.FMA(float64(b), float64(cos), float64(float32(a*sin)))) * scale
+				}
+			}
+			pos++
+		}
+	}
+	layer{freq: freq}.rotateBatch(q, spans)
+	if !slices.Equal(q, want) {
+		t.Fatal("incorrect packed positions")
+	}
+}

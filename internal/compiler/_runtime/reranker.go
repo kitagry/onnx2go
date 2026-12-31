@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -34,6 +35,7 @@ func (l layer) apply(ctx context.Context, mask []int64, n int, spans []int, last
 		in = z
 	}
 	qkv(in, l.q, nil, q)
+	l.rotateBatch(q, spans)
 	pos := 0
 	for b, size := range spans {
 		if e := ctx.Err(); e != nil {
@@ -44,7 +46,7 @@ func (l layer) apply(ctx context.Context, mask []int64, n int, spans []int, last
 			dst = b
 			copy(x[b*256:], x[pos*256:(pos+1)*256])
 		}
-		l.attention(q[pos*768:], z[dst*256:], mask[b*n:b*n+size], last)
+		attend(q[pos*768:], z[dst*256:], mask[b*n:b*n+size], last, l.local, false)
 		pos += size
 	}
 	if last {
@@ -64,28 +66,32 @@ func (l layer) apply(ctx context.Context, mask []int64, n int, spans []int, last
 func Probability(v float32) float64 { return 1 / (1 + math.Exp(-float64(v))) }
 
 func rotate(x, sin, cos []float32) {
-	const scale = float32(0.3535533905932738)
-	for j := range 32 {
-		a, b := x[j], x[j+32]
-		x[j] = (a*cos[j] - b*sin[j]) * scale
-		x[j+32] = (b*cos[j+32] + a*sin[j+32]) * scale
+	scale := splat(0.3535533905932738)
+	for j := 0; j < 32; j += lanes {
+		a, b := loadVec(x[j:]), loadVec(x[j+32:])
+		s, c := loadVec(sin[j:]), loadVec(cos[j:])
+		a.Mul(c).Sub(b.Mul(s)).Mul(scale).Store(x[j:])
+		b.MulAdd(c, a.Mul(s)).Mul(scale).Store(x[j+32:])
 	}
 }
 
-func (l layer) attention(q, y []float32, mask []int64, last bool) {
-	var sin, cos [64]float32
-	n := len(mask)
-	for j := range n {
+func (l layer) rotateBatch(q []float32, spans []int) {
+	var sin, cos [32]float32
+	for j := range slices.Max(spans) {
 		for d, f := range l.freq {
 			s, c := math.Sincos(float64(float32(j) * f))
-			sin[d], sin[d+32] = float32(s), float32(s)
-			cos[d], cos[d+32] = float32(c), float32(c)
+			sin[d], cos[d] = float32(s), float32(c)
 		}
-		for h := 0; h < 512; h += 64 {
-			rotate(q[j*768+h:], sin[:], cos[:])
+		pos := 0
+		for _, size := range spans {
+			if j < size {
+				for h := 0; h < 512; h += 64 {
+					rotate(q[(pos+j)*768+h:], sin[:], cos[:])
+				}
+			}
+			pos += size
 		}
 	}
-	attend(q, y, mask, last, l.local, false)
 }
 
 type Response struct {
