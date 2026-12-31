@@ -21,6 +21,12 @@ Import `example.org/app/internal/search` as `search` or `example.org/app/interna
 
 Each package exposes `Input`, `Output` and `Run(ctx, input)` on the loaded model. Field names capitalize words separated by punctuation or underscores. Names without an exported first letter get a `Value` prefix. Collisions get numeric suffixes starting at 2 in graph order.
 
+## INT8 weights
+
+Generation folds constant `DequantizeLinear` nodes with signed INT8 data, a positive scalar FP32 scale and an optional matching INT8 zero point. Opset 13+ also accepts per-axis scales. The resulting graph must match a supported FP32 pattern. Generated weights and inference stay FP32. Dynamic quantization and integer matrix multiplication are unsupported.
+
+Quantization can change rankings. Compare against the same graph with ONNX Runtime optimizations disabled to isolate conversion errors. Optimized ONNX Runtime can fuse projections into `MatMulNBits` and exceed the tolerance below.
+
 ## Matrix graphs
 
 For default-domain opsets 11–18, the generated package supports FP32 matrices, MatMul, Add, Mul, Relu, initializers and tensor-valued Constant nodes. Add and Mul accept equal shapes or a matching row bias (vector or one row). Graph inputs and outputs must be rank two. Dimensions must be positive integers or named symbols. Shared symbols must match across inputs. MatMul requires matching inner dimensions at compile time. Other broadcasts, anonymous dimensions, unused nodes, sparse tensors and external data are unsupported.

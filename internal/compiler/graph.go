@@ -61,7 +61,7 @@ func matchesDefault(dims, shape []string) bool {
 
 func validateTensor(t *Tensor) []string {
 	check(t.Location == 0 && len(t.External) == 0, "external tensor %q", t.Name)
-	check(t.Kind == 1 || t.Kind == 7, "unsupported tensor type %d", t.Kind)
+	check(t.Kind == 1 || t.Kind == 7 || t.Kind == 3, "unsupported tensor type %d", t.Kind)
 	var shape []string
 	size := 1
 	for _, d := range t.Dims {
@@ -69,7 +69,13 @@ func validateTensor(t *Tensor) []string {
 		size *= int(d)
 		shape = append(shape, strconv.FormatInt(d, 10))
 	}
-	if t.Kind == 7 {
+	check(t.Kind == 3 || len(t.Int32s) == 0, "unsupported int32_data for %q", t.Name)
+	if t.Kind == 3 {
+		check(len(t.Ints) == 0 && len(t.Floats) == 0 && (len(t.Raw) == size && len(t.Int32s) == 0 || len(t.Raw) == 0 && len(t.Int32s) == size), "invalid INT8 data %q", t.Name)
+		for _, v := range t.Int32s {
+			check(v >= -128 && v <= 127, "invalid INT8 value %q", t.Name)
+		}
+	} else if t.Kind == 7 {
 		check(len(t.Floats) == 0 && (len(t.Raw) == 8*size && len(t.Ints) == 0 || len(t.Raw) == 0 && len(t.Ints) == size), "invalid int64 data %q", t.Name)
 	} else {
 		check(len(t.Ints) == 0 && (len(t.Raw) == 4*size && len(t.Floats) == 0 || len(t.Raw) == 0 && len(t.Floats) == size), "invalid FP32 data %q", t.Name)
@@ -155,6 +161,7 @@ func Analyze(m *Model) (plan *Plan, err error) {
 			p.Constants[n.Out[0]] = t
 		}
 	}
+	folded := map[string]bool{}
 	seen := map[*Node]int{}
 	var visit func(string)
 	visit = func(k string) {
@@ -165,10 +172,23 @@ func Analyze(m *Model) (plan *Plan, err error) {
 		}
 		check(seen[n] == 0, "cycle at %q", k)
 		seen[n] = 1
-		for _, x := range n.In {
+		dq := n.Domain == "" && n.Op == "DequantizeLinear"
+		in := n.In
+		if dq && len(in) == 3 && in[2] == "" {
+			in = in[:2]
+		}
+		for _, x := range in {
 			visit(x)
 		}
 		seen[n] = 2
+		if dq {
+			t := p.dequantize(n, in, sets[""])
+			p.Shapes[k] = validateTensor(t)
+			p.Constants[k] = t
+			for _, k := range in {
+				folded[k] = true
+			}
+		}
 		if p.Constants[k] == nil {
 			p.Nodes = append(p.Nodes, n)
 		}
@@ -179,6 +199,21 @@ func Analyze(m *Model) (plan *Plan, err error) {
 		p.Outputs = append(p.Outputs, v.Name)
 	}
 	check(len(seen) == len(g.Nodes), "unreachable node")
+	for _, n := range p.Nodes {
+		for _, in := range n.In {
+			delete(folded, in)
+		}
+	}
+	for _, out := range p.Outputs {
+		delete(folded, out)
+	}
+	for k := range folded {
+		delete(p.Constants, k)
+		delete(p.Shapes, k)
+	}
+	for k, t := range p.Constants {
+		check(t.Kind != 3, "unsupported INT8 use %q", k)
+	}
 	if len(g.Inputs) > 0 && inputs[0].Type.Tensor.Kind == 7 {
 		check(len(p.Optional) == 0, "unsupported optional encoder input")
 		p.Encoder = matchEncoder(p, source, g, sets)
