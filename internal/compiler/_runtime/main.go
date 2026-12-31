@@ -23,7 +23,7 @@ func NewPool(model *Model, tok *Tokenizer, workers int) (*Pool, error) {
 	}
 	p := &Pool{model: model, tok: tok, free: make(chan *Scratch, workers)}
 	for range workers {
-		p.free <- new(Scratch)
+		p.free <- &Scratch{slots: workers}
 	}
 	return p, nil
 }

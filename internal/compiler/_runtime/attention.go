@@ -74,12 +74,24 @@ func window(mask []int64, j int) (int, int) {
 }
 
 func attend(q, y []float32, mask []int64, last, local, scale bool) {
+	attendHeads(q, y, mask, last, local, scale, 0, width/headWidth)
+}
+func attention(workers int, q, y []float32, mask []int64, last, local, scale bool) {
+	if workers == 1 {
+		attend(q, y, mask, last, local, scale)
+		return
+	}
+	parallel(workers, width/headWidth, func(lo, hi int) {
+		attendHeads(q, y, mask, last, local, scale, lo, hi)
+	})
+}
+func attendHeads(q, y []float32, mask []int64, last, local, scale bool, startHead, endHead int) {
 	const block = 4 * lanes
 	var keys [maxLength / block][headWidth][block]float32
 	var scores [maxLength]float32
 	n := len(mask)
 
-	for h := 0; h < width; h += headWidth {
+	for h := startHead * headWidth; h < endHead*headWidth; h += headWidth {
 		src := q[h:]
 		for j := range n {
 			for d, k := range src[j*3*width+width : j*3*width+width+headWidth] {

@@ -3,15 +3,44 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"runtime"
+	"sync"
 	"unsafe"
 )
 
-type Scratch struct{ buf []float32 }
+type Scratch struct {
+	buf   []float32
+	slots int
+}
+
+func (s *Scratch) parallelism(rows int) int {
+	return max(1, min(4, rows/64, runtime.GOMAXPROCS(0)/max(1, s.slots)))
+}
+
+func parallel(workers, count int, fn func(int, int)) {
+	var group sync.WaitGroup
+	var failures [4]any
+	run := func(i int) {
+		defer func() { failures[i] = recover() }()
+		fn(i*count/workers, (i+1)*count/workers)
+	}
+	for i := 1; i < workers; i++ {
+		group.Go(func() { run(i) })
+	}
+	run(0)
+	group.Wait()
+	for _, failure := range failures {
+		if failure != nil {
+			panic(failure)
+		}
+	}
+}
 
 func Load(path string) (*Model, error) {
 	f, e := os.Open(path)
@@ -60,4 +89,26 @@ func (s *Scratch) space(r int) []float32 {
 	buf := s.buf[:size]
 	clear(buf[:r])
 	return buf
+}
+
+func (l *layer) projectRows(workers int, x, z, q []float32) {
+	if workers == 1 {
+		l.project(x, z, q)
+		return
+	}
+	parallel(workers, len(x)/(4*width), func(lo, hi int) {
+		a, b := lo*4*width, hi*4*width
+		l.project(x[a:b], z[a:b], q[3*a:3*b])
+	})
+}
+
+func (l *layer) feedRows(ctx context.Context, workers int, x, z, y, q []float32) {
+	if workers == 1 {
+		l.feedForward(ctx, x, z, y, q)
+		return
+	}
+	parallel(workers, len(x)/(4*width), func(lo, hi int) {
+		a, b := lo*4*width, hi*4*width
+		l.feedForward(ctx, x[a:b], z[a:b], y[a:b], q[expansion*a:expansion*b])
+	})
 }
