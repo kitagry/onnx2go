@@ -1,0 +1,80 @@
+//go:build integration
+
+package ranker
+
+import (
+	"context"
+	"errors"
+	"os"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func TestAdmission(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, err := Open("../out/model.bin", os.Getenv("TOKENIZER"), 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := r.pool
+		scratch := <-p.free
+		r.admitted <- struct{}{}
+		call := func(ctx context.Context) error {
+			_, err := r.Rerank(ctx, "q", []Candidate{{Text: "doc"}})
+			return err
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- call(ctx) }()
+		synctest.Wait()
+		if err := call(t.Context()); !errors.Is(err, ErrBusy) {
+			t.Fatal(err)
+		}
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		if err := call(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		if len(r.admitted) != 1 {
+			t.Fatal("leaked admission")
+		}
+		<-r.admitted
+		p.free <- scratch
+		if err := call(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestSharedReranker(t *testing.T) {
+	r, err := Open("../out/model.bin", os.Getenv("TOKENIZER"), 2, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := []Candidate{{"a", "snow"}, {"b", "rain"}, {"c", "rain"}}
+	want, err := r.Rerank(t.Context(), "rain", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			got, err := r.Rerank(t.Context(), "rain", in)
+			if err != nil || !slices.Equal(got, want) {
+				t.Error(got, err)
+			}
+		})
+	}
+	wg.Wait()
+	if len(r.admitted) != 0 || len(r.pool.free) != 2 {
+		t.Fatal("leaked slot")
+	}
+}
