@@ -1,4 +1,4 @@
-module onnx2go
+module github.com/kitagry/onnx2go
 
 go 1.27.0
 

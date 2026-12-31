@@ -3,8 +3,8 @@ package main
 import (
 	"flag"
 	"fmt"
+	"github.com/kitagry/onnx2go/internal/compiler"
 	"io"
-	"onnx2go/internal/compiler"
 	"os"
 )
 

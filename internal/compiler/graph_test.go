@@ -1,7 +1,7 @@
 package compiler
 
 import (
-	"onnx2go/internal/compiler/matrix"
+	"github.com/kitagry/onnx2go/internal/compiler/matrix"
 	"os"
 	"slices"
 	"strings"
