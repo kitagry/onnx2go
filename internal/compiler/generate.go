@@ -98,12 +98,9 @@ func GenerateBERT(raw []byte, dir string, override *string) error {
 }
 
 func generatePackage(raw []byte, dir string, override *string, hints io.Writer, bert bool) error {
-	pkg := filepath.Base(filepath.Clean(dir))
-	if override != nil {
-		pkg = *override
-	}
-	if !token.IsIdentifier(pkg) || pkg == "_" || pkg == "main" || pkg == "documentation" {
-		return fmt.Errorf("invalid library package %q: use --package with a valid Go package name", pkg)
+	pkg, err := packageName(dir, override)
+	if err != nil {
+		return err
 	}
 	path, root, err := importPath(dir)
 	if err != nil {
@@ -267,4 +264,15 @@ func Load(path string)(Program,error){
 	files["weights.bin"] = data
 	files["model.go"] = []byte(code.String())
 	return nil
+}
+
+func packageName(dir string, override *string) (string, error) {
+	pkg := filepath.Base(filepath.Clean(dir))
+	if override != nil {
+		pkg = *override
+	}
+	if !token.IsIdentifier(pkg) || pkg == "_" || pkg == "main" || pkg == "documentation" {
+		return "", fmt.Errorf("invalid library package %q: use --package with a valid Go package name", pkg)
+	}
+	return pkg, nil
 }
