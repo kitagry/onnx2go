@@ -8,6 +8,7 @@ func concat[T scalar](dim int64, xs ...tensor[T]) tensor[T] {
 	s[j] = 0
 	for _, x := range xs {
 		require(len(x.Shape) == len(s) && slices.Equal(s[:j], x.Shape[:j]) && slices.Equal(s[j+1:], x.Shape[j+1:]), "Concat shape")
+		require(x.Shape[j] <= 1<<30-s[j], "Concat size")
 		s[j] += x.Shape[j]
 	}
 	y := allocate[T](s)

@@ -20,6 +20,13 @@ func softmax(x Tensor, dim int64) Tensor {
 			a[j] += a[j+8]
 		}
 		total := ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7]))
+		if n > 256 {
+			var sum float64
+			for _, v := range y.Data[i:][:n] {
+				sum += float64(v)
+			}
+			total = float32(sum)
+		}
 		for j := range n {
 			y.Data[i+j] *= 1 / total
 		}

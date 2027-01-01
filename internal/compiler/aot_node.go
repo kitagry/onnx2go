@@ -109,10 +109,15 @@ func (a *aotGenerator) node(i int, n *Node) {
 		fn = op
 	case "ConstantOfShape":
 		types(7)
-		x, ok := a.constants[attr("value", 4).T]
-		check(ok && slices.Equal(x.shape, []int{1}), "invalid ConstantOfShape")
-		args = append(args, x.expr)
-		k = x.kind
+		if attrs["value"] == nil {
+			k = 1
+			args = append(args, "Tensor{Shape:[]int{1},Data:[]float32{0}}")
+		} else {
+			x, ok := a.constants[attr("value", 4).T]
+			check(ok && slices.Equal(x.shape, []int{1}), "invalid ConstantOfShape")
+			args = append(args, x.expr)
+			k = x.kind
+		}
 		a.sources["dims"] = true
 	case "Expand":
 		types(k, 7)
@@ -142,7 +147,13 @@ func (a *aotGenerator) node(i int, n *Node) {
 		args = append(args, fmt.Sprint(integer("axis", 0)), fmt.Sprint(len(n.Out)))
 		a.sources["axis"] = true
 	case "Transpose":
-		args = append(args, fmt.Sprintf("%#v", attr("perm", 7).Ints))
+		if attrs["perm"] == nil {
+			args = append(args, "nil")
+		} else {
+			perm := attr("perm", 7).Ints
+			check(len(perm) > 0, "empty permutation")
+			args = append(args, fmt.Sprintf("%#v", perm))
+		}
 		arity(1)
 	case "Softmax":
 		types(1)

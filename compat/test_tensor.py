@@ -61,6 +61,8 @@ def tensor_graph():
     op("Erf", "x", "erf")
     op("Cos", "x", "cos")
     op("Sin", "x", "sin")
+    op("Transpose", "x", "reversed")
+    op("ConstantOfShape", "dims", "zeros")
     op("Transpose", "x", "transposed", perm=[1, 0])
     op("Concat", "x x", "joined", axis=-1)
     op("Split", "x sizes", "first second", axis=1)
@@ -96,6 +98,11 @@ class TestTensor(unittest.TestCase):
             (root / "net/limits_test.go").write_text('''package net
 import ("math";"testing")
 func TestLimits(t *testing.T){
+ wide:=make([]float32,65536)
+ for i:=16;i<len(wide);i++{wide[i]=-17}
+ var total float64
+ for _,x:=range softmax(Tensor{[]int{len(wide)},wide},-1).Data{total+=float64(x)}
+ if math.Abs(total-1)>1e-6{t.Errorf("softmax sum: %v",total)}
  x:=Tensor{[]int{1,4},[]float32{1e19,-1e19,1e19,-1e19}}
  scale:=Tensor{[]int{4},[]float32{1,1,1,1}}
  bias:=Tensor{[]int{4},make([]float32,4)}

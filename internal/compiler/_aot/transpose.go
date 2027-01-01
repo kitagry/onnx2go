@@ -1,6 +1,12 @@
 package model
 
 func transpose[T scalar](x tensor[T], perm []int64) tensor[T] {
+	if perm == nil {
+		perm = make([]int64, len(x.Shape))
+		for i := range perm {
+			perm[i] = int64(len(perm) - i - 1)
+		}
+	}
 	require(len(perm) == len(x.Shape), "Transpose rank")
 	s := make([]int, len(perm))
 	strides := make([]int, len(s))
