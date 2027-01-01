@@ -61,6 +61,39 @@ func TestDynamicRows(t *testing.T){
   }
  }
 }
+func TestPackedRecovery(t *testing.T){
+ const k=768
+ for _,n:=range []int{48,96,144}{
+  for _,m:=range []int{1,4,5,6,11}{
+   x:=allocate[float32]([]int{m,k})
+   w:=allocate[float32]([]int{k,n})
+   for j:=range n{
+    w.Data[255*n+j],w.Data[256*n+j],w.Data[257*n+j]=1,1,1
+   }
+   for _,j:=range []int{0,17,n-1}{
+    w.Data[j],w.Data[258*n+j],w.Data[512*n+j]=2,-2,float32(j%2+1)/2
+   }
+   pack(w)
+   for i:=range m{
+    row:=x.Data[i*k:]
+    row[255],row[256],row[257]=1e10,-1e10,1
+   }
+   for _,v:=range packedProduct(x,w).Data{if v!=0{t.Fatal("block order",m,n,v)}}
+   clear(x.Data)
+   for _,i:=range []int{0,m-1}{
+    row:=x.Data[i*k:]
+    row[0],row[258],row[512]=2e38,2e38,2e38
+   }
+   y:=packedProduct(x,w)
+   for i,v:=range y.Data{
+    r,j:=i/n,i%n
+    var want float32
+    if (r==0||r==m-1)&&(j==0||j==17||j==n-1){want=2e38*(float32(j%2+1)/2)}
+    if v!=want{t.Fatal("recovery",m,n,i,v,want)}
+   }
+  }
+ }
+}
 func TestProducts(t *testing.T){
  raw,err:=os.ReadFile("weights.bin");if err!=nil{t.Fatal(err)}
  p,err:=Load("weights.bin");if err!=nil{t.Fatal(err)}
@@ -92,6 +125,18 @@ func TestProducts(t *testing.T){
   }
  }
 }''')
+            (root / "net/panel_amd64_test.go").write_text('''//go:build goexperiment.simd && amd64.v4
+
+package net
+import ("testing";"math")
+func TestRecoveryStart(t *testing.T){
+ data:=make([]float32,35)
+ data[34]=float32(math.Inf(1))
+ if recoveryStart(data)!=32{t.Fatal("unchecked tail")}
+ data[18]=float32(math.NaN())
+ if recoveryStart(data)!=0{t.Fatal("unknown nonfinite position")}
+}
+''')
             subprocess.run(["go", "test", "."], cwd=root / "net", check=True,
                            env=dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="-buildvcs=false"))
             env = dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="-buildvcs=false",

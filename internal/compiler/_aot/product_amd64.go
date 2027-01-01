@@ -98,6 +98,10 @@ func tiled(x, w, y []float32, m, k, n int) {
 		}
 	}
 }
+func recoveryStart(data []float32) int {
+	return max(0, finiteBlocks(data))
+}
+
 func packedProduct(x, w Tensor, pool ...*workspace) Tensor {
 	r := len(x.Shape)
 	k, n := w.Shape[0], w.Shape[1]
@@ -107,7 +111,8 @@ func packedProduct(x, w Tensor, pool ...*workspace) Tensor {
 	y := allocate[float32](s, pool...)
 	clear(y.Data)
 	tiled(x.Data, w.Data, y.Data, len(x.Data)/k, k, n)
-	for pos, v := range y.Data {
+	for pos := recoveryStart(y.Data); pos < len(y.Data); pos++ {
+		v := y.Data[pos]
 		if math.Float32bits(v)&0x7f800000 != 0x7f800000 {
 			continue
 		}
