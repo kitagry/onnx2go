@@ -183,6 +183,7 @@ func (a *aotGenerator) node(i int, n *Node) {
 		types(1)
 		args = append(args, fmt.Sprint(integer("axis", -1)))
 	case "LayerNormalization":
+		a.sources["broadcast"] = true
 		if len(inputs) == 2 {
 			types(1, 1)
 			args = append(args, "Tensor{}")

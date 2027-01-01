@@ -74,6 +74,9 @@ def tensor_graph():
     op("MatMul", "left transposed", "matrix")
     op("Softmax", "matrix", "scores", axis=2)
     op("LayerNormalization", "x scale", "unbiased")
+    op("Unsqueeze", "scale axes", "rowscale")
+    op("Unsqueeze", "bias axes", "rowbias")
+    op("LayerNormalization", "x rowscale rowbias", "rowparams")
     op("LayerNormalization", "x scale bias", "normalized", axis=1, epsilon=1e-5)
     x = h.make_tensor_value_info("ids", 7, ["B", 3])
     model = h.make_model(h.make_graph(nodes, "ops", [x], []), ir_version=9,

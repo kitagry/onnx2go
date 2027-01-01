@@ -1,12 +1,21 @@
 package model
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 func layerNormalization(x, scale, bias Tensor, dim int64, epsilon float32) Tensor {
 	require(dim == -1 || dim == int64(len(x.Shape)-1), "expected last axis")
 	require(len(x.Shape) > 0, "LayerNormalization rank")
 	n := x.Shape[len(x.Shape)-1]
-	require(len(scale.Shape) == 1 && len(scale.Data) == n && (bias.Data == nil || len(bias.Shape) == 1 && len(bias.Data) == n), "LayerNormalization parameters")
+	require(slices.Equal(broadcast(scale.Shape, x.Shape), x.Shape) && (bias.Data == nil || slices.Equal(broadcast(bias.Shape, x.Shape), x.Shape)), "LayerNormalization parameters")
+	param := func(t Tensor, index int) float32 {
+		if len(t.Shape) == 1 && len(t.Data) == n {
+			return t.Data[index%n]
+		}
+		return t.Data[offset(index, x.Shape, t.Shape)]
+	}
 	y := allocate[float32](x.Shape)
 	for i := 0; i < len(x.Data); i += n {
 		row := x.Data[i:][:n]
@@ -35,18 +44,18 @@ func layerNormalization(x, scale, bias Tensor, dim int64, epsilon float32) Tenso
 			}
 			inv := 1 / math.Sqrt(sq/float64(n)+float64(epsilon))
 			for j, v := range row {
-				y.Data[i+j] = float32((float64(v)-avg)*inv) * scale.Data[j]
+				y.Data[i+j] = float32((float64(v)-avg)*inv) * param(scale, i+j)
 				if bias.Data != nil {
-					y.Data[i+j] += bias.Data[j]
+					y.Data[i+j] += param(bias, i+j)
 				}
 			}
 			continue
 		}
 		inv := 1 / float32(math.Sqrt(float64(variance)))
 		for j, v := range row {
-			y.Data[i+j] = (v - mean) * inv * scale.Data[j]
+			y.Data[i+j] = (v - mean) * inv * param(scale, i+j)
 			if bias.Data != nil {
-				y.Data[i+j] += bias.Data[j]
+				y.Data[i+j] += param(bias, i+j)
 			}
 		}
 	}
