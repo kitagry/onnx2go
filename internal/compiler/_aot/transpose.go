@@ -24,13 +24,33 @@ func transpose[T scalar](x tensor[T], perm []int64) tensor[T] {
 		strides[i] = source[d]
 	}
 	y := allocate[T](s)
-	for i := range y.Data {
-		index, q := 0, i
-		for j := len(s) - 1; j >= 0; j-- {
-			index += q % s[j] * strides[j]
-			q /= s[j]
+	outer := transposeAxes(perm)
+	n := size(s[outer:])
+	pos := make([]int, outer)
+	src := 0
+	for i := 0; i < len(y.Data); i += n {
+		if n == 1 {
+			y.Data[i] = x.Data[src]
+		} else {
+			copy(y.Data[i:i+n], x.Data[src:src+n])
 		}
-		y.Data[i] = x.Data[index]
+		for j := outer - 1; j >= 0; j-- {
+			pos[j]++
+			src += strides[j]
+			if pos[j] < s[j] {
+				break
+			}
+			src -= s[j] * strides[j]
+			pos[j] = 0
+		}
 	}
 	return y
+}
+
+func transposeAxes(perm []int64) int {
+	outer := len(perm)
+	for outer > 0 && int(perm[outer-1]) == outer-1 {
+		outer--
+	}
+	return outer
 }
