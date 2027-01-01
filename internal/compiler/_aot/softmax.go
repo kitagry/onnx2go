@@ -11,7 +11,9 @@ func softmax(x Tensor, dim int64, pool ...*workspace) Tensor {
 		row := x.Data[i:][:n]
 		peak := slices.Max(row)
 		var a [16]float32
-		for j, v := range row {
+		start := softmaxBlocks(row, y.Data[i:i+n], peak, &a)
+		for j := start; j < n; j++ {
+			v := row[j]
 			e := exponential(v-peak, [4]float32{0x1.694p-10, 0x1.125edcp-7, 0x1.555b5ap-5, 0x1.555450p-3})
 			a[j%16] += e
 			y.Data[i+j] = e
