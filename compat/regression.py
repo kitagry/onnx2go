@@ -5,11 +5,13 @@ import re
 import subprocess
 import tempfile
 
+import modern
 from probe import HERE, STAGES, build, probe
 
 BGE = "BAAI/bge-small-en-v1.5"
 REQUIRED = {
     BGE: "mit",
+    modern.REPO: "apache-2.0",
     "Ritual-Net/iris-classification": "bsd-3-clause",
     "donaldsebleung/fashion-mnist-mlp": "apache-2.0",
     "hotchpotch/japanese-reranker-xsmall-v2": "mit",
@@ -24,8 +26,8 @@ def select(pins):
     if not REQUIRED or sorted(pin["repo"] for pin in selected) != sorted(REQUIRED):
         raise ValueError("missing or duplicate regression model")
     for pin in selected:
-        if pin["repo"] == BGE and not re.fullmatch("[0-9a-f]{64}", pin.get("tokenizer_sha256", "")):
-            raise ValueError("missing BGE tokenizer checksum")
+        if pin["repo"] in (BGE, modern.REPO) and not re.fullmatch("[0-9a-f]{64}", pin.get("tokenizer_sha256", "")):
+            raise ValueError("missing tokenizer checksum")
         if (pin["license"] != REQUIRED[pin["repo"]]
                 or not re.fullmatch("[0-9a-f]{40}", pin["revision"])
                 or not re.fullmatch("[0-9a-f]{64}", pin["sha256"])):
@@ -50,7 +52,7 @@ def check(cli, pin, directory):
             ]
             try:
                 subprocess.run([*args, path, url], check=True)
-                if pin["repo"] == BGE:
+                if pin["repo"] in (BGE, modern.REPO):
                     tokenizer = "https://huggingface.co/{repo}/resolve/{revision}/tokenizer.json".format(**pin)
                     subprocess.run([*args, path.with_suffix(".tokenizer.json"), tokenizer], check=True)
             except (OSError, subprocess.CalledProcessError) as exc:

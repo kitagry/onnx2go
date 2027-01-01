@@ -25,6 +25,7 @@
     "revision": "8949b909ec900327062f0ebf497f51aef5e6f0c8",
     "license": "apache-2.0",
     "path": "onnx/model.onnx",
+    "tokenizer_sha256": "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1",
     "sha256": "0f6e8bf251fbf4109d3ba351cefd30b5ea7477f47cd18c1196528dd19fa2b674",
     "opsets": {
       "": 14

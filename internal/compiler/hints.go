@@ -8,7 +8,7 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-func bgeHint(f *modfile.File) string {
+func tokenizerHint(f *modfile.File, directText bool) string {
 	const hf = "github.com/gomlx/go-huggingface"
 	const text = "golang.org/x/text"
 	const textVersion = "v0.38.0"
@@ -33,6 +33,9 @@ func bgeHint(f *modfile.File) string {
 				}
 				continue
 			}
+		}
+		if dep.path == text && !directText {
+			continue
 		}
 		args = append(args, dep.path+dep.pkg+"@"+dep.version)
 	}

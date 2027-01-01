@@ -11,14 +11,15 @@ import onnx
 import onnxruntime as ort
 
 import bge
+import modern
 
 HERE = Path(__file__).resolve().parent
 STAGES = ("fetch", "parse", "generate", "import", "run", "ort")
 
 
-def command(args, cwd, data=None):
+def command(args, cwd, data=None, **env):
     return subprocess.run(args, cwd=cwd, capture_output=True, check=True, input=data,
-                          text=True, env=dict(os.environ, CGO_ENABLED="0", GOWORK="off")).stdout
+                          text=True, env=dict(os.environ, CGO_ENABLED="0", GOWORK="off", **env)).stdout
 
 
 def build(root):
@@ -91,32 +92,45 @@ def probe(cli, path, pin):
             module = "module example.org/probe\n\ngo 1.27.0\n"
             (work / "go.mod").write_text(module)
             command([cli, "generate", path.resolve(), "--output", "model"], work)
-            search = "tokenizer_sha256" in pin
-            if search and (work / "model" / "LICENSE-onnxruntime").read_bytes() != (
+            tokenized = "tokenizer_sha256" in pin
+            is_modern = pin.get("repo") == modern.REPO
+            if tokenized and (work / "model" / "LICENSE-onnxruntime").read_bytes() != (
                     HERE.parent / "internal" / "compiler" / "_runtime" / "LICENSE-onnxruntime").read_bytes():
                 raise ValueError("missing ONNX Runtime license")
             if (work / "go.mod").read_text() != module or (work / "go.sum").exists():
                 raise ValueError("unexpected module changes")
             result[stage] = "pass"
             stage = "import"
-            if search:
-                command(["go", "get", "github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58",
-                         "golang.org/x/text/unicode/norm@v0.38.0"], work)
-            source = "bge.go.txt" if search else "main.go.txt"
+            source = "main.go.txt"
+            if tokenized:
+                deps = ["github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58"]
+                if not is_modern:
+                    deps.append("golang.org/x/text/unicode/norm@v0.38.0")
+                command(["go", "get", *deps], work)
+                source = "modern.go.txt" if is_modern else "bge.go.txt"
             (work / "main.go").write_bytes((HERE / source).read_bytes())
             command(["go", "build", "-mod=readonly", "-buildvcs=false", "-o", "infer", "."], work)
             result[stage] = "pass"
             stage = "run"
+            if is_modern:
+                tests = HERE.parent / "internal/compiler/testdata/modern"
+                for test in tests.glob("*_test.go"):
+                    (work / "model" / test.name).write_bytes(test.read_bytes())
+                command(["go", "test", "-mod=readonly", "./model"], work,
+                        MODERNBERT_TOKENIZER=str(tokenizer.resolve()))
             weights, = (work / "model").rglob("*.bin")
-            if search:
-                output = command(["./infer", weights, tokenizer.resolve()], work, json.dumps(bge.REQUESTS))
+            if tokenized:
+                requests = modern.BATCHES if is_modern else bge.REQUESTS
+                output = command(["./infer", weights, tokenizer.resolve()], work, json.dumps(requests))
             else:
                 feed = inputs(names, rank)
                 data = json.dumps([tensor(feed[name]) for name in names])
                 output = json.loads(command(["./infer", weights], work, data))
             result[stage] = "pass"
             stage = "ort"
-            if search:
+            if is_modern:
+                result["max_abs"] = {"logits": modern.verify(output, path, tokenizer, compare, work)}
+            elif tokenized:
                 result["max_abs"] = {"last_hidden_state": bge.verify(output, path, tokenizer, compare)}
             else:
                 result["max_abs"] = reference(path, feed, output)

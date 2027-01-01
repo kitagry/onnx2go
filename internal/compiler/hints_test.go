@@ -25,7 +25,7 @@ func TestBGEHint(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		hint := bgeHint(f)
+		hint := tokenizerHint(f, true)
 		if tc.want == "" && hint != "" || tc.want != "" && !strings.HasSuffix(strings.TrimSpace(hint), "go get "+tc.want) {
 			t.Errorf("%s: %q", tc.directives, hint)
 		}
@@ -53,7 +53,7 @@ func TestBGETransitiveReplacement(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		hint := bgeHint(f)
+		hint := tokenizerHint(f, true)
 		if tc.warning {
 			if strings.Contains(hint, "go get") || !strings.Contains(hint, "replace") || !strings.Contains(hint, "golang.org/x/text v0.38.0") {
 				t.Errorf("missing warning for %s: %q", tc.rules, hint)
@@ -97,13 +97,40 @@ require (
 		if err != nil {
 			t.Fatal(err)
 		}
-		hint := bgeHint(f)
+		hint := tokenizerHint(f, true)
 		if tc.missing {
 			if !strings.HasSuffix(hint, "go get github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58") {
 				t.Errorf("missing package hint: %q", hint)
 			}
 		} else if hint != "" {
 			t.Errorf("unexpected hint: %q", hint)
+		}
+	}
+}
+
+func TestTokenizerHintWithoutDirectText(t *testing.T) {
+	const hf = "github.com/gomlx/go-huggingface"
+	const cmd = "In the output module, run:\n  GOWORK=off go get " + hf + "/tokenizers/hftokenizer@v0.4.58"
+	const pinned = "require golang.org/x/text v0.37.0\nreplace golang.org/x/text v0.37.0 => ./local\n"
+	for _, tc := range []struct{ mod, want string }{
+		{"", cmd},
+		{"require " + hf + " v0.4.58\nrequire golang.org/x/text v0.38.0", cmd},
+		{"require " + hf + " v0.4.59", ""},
+		{"require " + hf + " v0.4.58\nreplace " + hf + " v0.4.58 => ./local", ""},
+		{pinned + "replace golang.org/x/text v0.38.0 => ./local", cmd},
+		{pinned, "review"},
+	} {
+		f, err := modfile.Parse("go.mod", []byte("module example.org/app\n"+tc.mod+"\n"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := tokenizerHint(f, false)
+		if tc.want == "review" {
+			if strings.Contains(got, "go get") || !strings.Contains(got, "Review the output module") {
+				t.Error(got)
+			}
+		} else if got != tc.want {
+			t.Errorf("%s: got %q", tc.mod, got)
 		}
 	}
 }

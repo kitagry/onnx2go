@@ -18,18 +18,6 @@ func (m matcher) modernNorm(k string) (string, []string) {
 	return m.center(sub, "ReduceMean axes=[-1]"), []string{m.weight(w, 768)}
 }
 
-func (m matcher) modernGelu(k string) string {
-	product, half := m.two(k, "Mul")
-	m.scalar(half, .5)
-	x, sum := m.two(product, "Mul")
-	erf, one := m.two(sum, "Add")
-	m.scalar(one, 1)
-	y, root := m.two(m.one(erf, "Erf"), "Div")
-	same(x, y)
-	m.scalar(root, math.Sqrt2)
-	return x
-}
-
 func (m matcher) modernMask(k string, local bool) {
 	v := m.op(k, "Where", 3)
 	if local {
@@ -86,7 +74,7 @@ func (m matcher) modernLayer(k string, l *Layer, i int) string {
 	gate, wo := m.linear(out, 1152, 768)
 	l.Out = wo
 	gelu, right := m.two(gate, "Mul")
-	a, b := m.op(m.modernGelu(gelu), "Slice", 4), m.op(right, "Slice", 4)
+	a, b := m.op(m.gelu(gelu), "Slice", 4), m.op(right, "Slice", 4)
 	same(a[0], b[0])
 	m.ints(a[1], 0)
 	m.ints(a[2], 1152)
@@ -150,9 +138,9 @@ func (m matcher) modern(dims []string) *Encoder {
 	head, trans := m.two(decoder, "MatMul")
 	embed := m.one(trans, "Transpose")
 	gelu, hn := m.modernNorm(head)
-	final, w := m.linear(m.modernGelu(gelu), 768, 768)
+	final, w := m.linear(m.gelu(gelu), 768, 768)
 	k, end := m.modernNorm(final)
-	enc := &Encoder{Layers: make([]Layer, 22)}
+	enc := &Encoder{Modern: true, Layers: make([]Layer, 22)}
 	for i := len(enc.Layers) - 1; i >= 0; i-- {
 		k = m.modernLayer(k, &enc.Layers[i], i)
 	}

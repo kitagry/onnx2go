@@ -25,6 +25,9 @@ func loadTokenizer(t testing.TB) *Tokenizer {
 
 func TestBPE(t *testing.T) {
 	tokenizer := loadTokenizer(t)
+	if _, err := TokenizerFrom("bpe.go"); err == nil || err.Error() != "unsupported tokenizer" {
+		t.Fatal(err)
+	}
 	input, err := tokenizer.Tokenize(t.Context(), []string{"hello", "e\u0301", "", "[MASK][PAD]"})
 	if err != nil {
 		t.Fatal(err)

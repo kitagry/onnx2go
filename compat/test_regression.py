@@ -39,15 +39,19 @@ class Regression(unittest.TestCase):
         self.assertCountEqual([p["repo"] for p in selected], [
             "BAAI/bge-small-en-v1.5",
             "Ritual-Net/iris-classification",
+            "answerdotai/ModernBERT-base",
             "donaldsebleung/fashion-mnist-mlp",
             "hotchpotch/japanese-reranker-xsmall-v2",
             "intfloat/multilingual-e5-small",
             "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
             "tsilva/mnist-classifier-mlp",
         ])
-        without_tokenizer = [dict(p) for p in selected]
-        next(p for p in without_tokenizer if p["repo"] == "BAAI/bge-small-en-v1.5").pop("tokenizer_sha256")
-        for invalid in (without_tokenizer, selected[1:], selected + selected[:1],
+        for repo in ("BAAI/bge-small-en-v1.5", "answerdotai/ModernBERT-base"):
+            without_tokenizer = [dict(p) for p in selected]
+            next(p for p in without_tokenizer if p["repo"] == repo).pop("tokenizer_sha256")
+            with self.assertRaises(ValueError):
+                select(without_tokenizer)
+        for invalid in (selected[1:], selected + selected[:1],
                         [dict(selected[0], revision="main"), *selected[1:]],
                         [dict(selected[0], license=""), *selected[1:]],
                         [dict(selected[0], sha256="bad"), *selected[1:]]):

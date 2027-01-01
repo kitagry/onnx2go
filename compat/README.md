@@ -40,9 +40,11 @@ while read -r repo revision path; do
   curl -fL "https://huggingface.co/$repo/resolve/$revision/$path" \
     -o "$models/$(echo "$repo" | tr / _).onnx"
 done
-rev=$(jq -r '.[] | select(.repo == "BAAI/bge-small-en-v1.5").revision' compat/models.json)
-curl -fL "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/$rev/tokenizer.json" \
-  -o "$models/BAAI_bge-small-en-v1.5.tokenizer.json"
+jq -r '.[] | select(.tokenizer_sha256) | [.repo,.revision] | @tsv' compat/models.json |
+while read -r repo revision; do
+  curl -fL "https://huggingface.co/$repo/resolve/$revision/tokenizer.json" \
+    -o "$models/$(echo "$repo" | tr / _).tokenizer.json"
+done
 GOEXPERIMENT=simd GOAMD64=v3 python compat/probe.py "$models"
 ```
 
@@ -51,9 +53,10 @@ Set `BGE_MODEL` to the pinned ONNX path and run `go test ./internal/compiler -ru
 Each JSON line reports local availability and SHA-256 (fetch), ONNX decoding
 and opsets (parse), CLI generation, an external Go build, typed inference
 and comparison with CPU ONNX Runtime. The probe exits nonzero if any model
-fails. Later stages are marked `not run`. BGE also requires the pinned tokenizer above for local regression.
-The probe checks module files before running the documented `go get` in the temporary BGE module. Its nine batches check WordPiece inputs against Hugging Face, hidden states
+fails. Later stages are marked `not run`. BGE and ModernBERT also require the pinned tokenizers above for local regression.
+The probe checks module files before running the documented `go get` in each temporary tokenizer module. The nine BGE batches check WordPiece inputs against Hugging Face, hidden states
 against ORT, normalized CLS embeddings, cosine scores and stable rankings.
+ModernBERT checks BPE IDs and masks against Hugging Face and every logit against ORT for a padded batch and a 257-token sequence. Set `MODERNBERT_ONNX` to the pinned model path and run `go test -p 1 ./internal/compiler ./cmd/onnx2go -run TestModern` to check the graph, checksum and CLI.
 Other models use one fixed input without tokenization. All output shapes must match and each
 finite value must be within `1e-5 + 1e-4 * abs(reference)`.
 
@@ -66,7 +69,7 @@ execution and ORT. Passing rows include the maximum absolute error.
 |---|---|
 | BGE small English v1.5 | Pass, 0 |
 | Iris classification | Pass, 1.19e-7 |
-| ModernBERT base | Generation failed on the two-input encoder opset requirements |
+| ModernBERT base | Pass, 0 |
 | Fashion MNIST MLP | Pass, 4.77e-6 |
 | Japanese reranker xsmall v2 | Pass, 5.96e-7 |
 | Static embedding Japanese | Generation failed on INT32 |

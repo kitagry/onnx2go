@@ -9,18 +9,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
 
 func TestModernGraph(t *testing.T) {
-	path := os.Getenv("MODERNBERT_ONNX")
-	if path == "" {
-		t.Skip("set MODERNBERT_ONNX")
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := fixedModel(t, "MODERNBERT_ONNX")
 	m, err := Decode(raw)
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +46,16 @@ func TestModernGraph(t *testing.T) {
 			t.Fatal("missing op")
 		})
 	}
+	weights := p.Constants[p.Encoder.Fields[0]].Raw
+	i := bytes.Index(raw, weights)
+	if len(weights) == 0 || i < 0 {
+		t.Fatal("missing embedding weights")
+	}
+	raw[i] ^= 1
+	var hint bytes.Buffer
+	if err := GeneratePackageWithHints(raw, filepath.Join(t.TempDir(), "model"), nil, &hint); err == nil || !strings.Contains(err.Error(), "checksum") || hint.Len() != 0 {
+		t.Fatalf("changed weights: %v %s", err, hint.String())
+	}
 }
 
 func TestModernKernels(t *testing.T) {
@@ -60,7 +64,7 @@ func TestModernKernels(t *testing.T) {
 	}
 	dir := t.TempDir()
 	for name, src := range map[string][]byte{
-		"kernels.go": kernels(768, 64, 8, false),
+		"kernels.go": kernels(768, 64, 8, false, true),
 		"model.go":   []byte("package model\nconst width,headWidth,expansion=768,64,3\n"),
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), bytes.Replace(src, []byte("package main"), []byte("package model"), 1), 0600); err != nil {
@@ -103,5 +107,12 @@ func TestModernEmbedding(t *testing.T) {
 				t.Fatal(i)
 			}
 		}
+	}
+}
+
+func TestFixedModelWithoutTokenizer(t *testing.T) {
+	req := modelRequirements{name: "example", checksum: "bad"}
+	if req.verify(nil) == nil {
+		t.Fatal("missing checksum validation")
 	}
 }
