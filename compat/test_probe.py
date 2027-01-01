@@ -42,6 +42,27 @@ class Compatibility(unittest.TestCase):
             pin["sha256"] = "bad"
             self.assertEqual(probe(cli, path, pin)["fetch"], "fail")
 
+    def test_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cli = build(root)
+            path = root / "image.onnx"
+            x = helper.make_tensor_value_info("input", TensorProto.FLOAT, [1, 1, 28, 28])
+            y = helper.make_tensor_value_info("output", TensorProto.FLOAT, [1, 784])
+            for cols in (783, 784):
+                shape = helper.make_tensor("shape", TensorProto.INT64, [2], [1, cols])
+                node = helper.make_node("Reshape", ["input", "shape"], ["output"], allowzero=1)
+                graph = helper.make_graph([node], "image", [x], [y], [shape])
+                model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)],
+                                          ir_version=8)
+                path.write_bytes(model.SerializeToString())
+                pin = {"opsets": {"": 17}, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                result = probe(cli, path, pin)
+                if cols == 783:
+                    self.assertEqual(result["generate"], "fail")
+                else:
+                    self.assertEqual(result["ort"], "pass", result)
+
     def test_dimensions(self):
         with self.assertRaises(AssertionError):
             compare({"Shape": [1, -1], "Data": [1, 2]}, np.array([[1, 2]]))

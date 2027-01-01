@@ -43,9 +43,16 @@ func fieldNames(names []string) []string {
 
 func matrixAPI(code *strings.Builder, p *Plan) {
 	inputs, outputs := fieldNames(p.Inputs), fieldNames(p.Outputs)
+	if p.ImageInput != "" {
+		inputs = fieldNames([]string{p.ImageInput})
+		code.WriteString("type Image struct { Shape []int; Data []float32 }\n")
+	}
 	code.WriteString("type Input struct{\n")
 	for i, k := range p.Inputs {
 		typ := "Tensor"
+		if p.ImageInput != "" {
+			typ = "Image"
+		}
 		if p.Optional[k] || p.Defaults[k] != nil {
 			typ = "*Tensor"
 		}
@@ -61,7 +68,14 @@ func (p Program) Run(ctx context.Context,in Input)(Output,error){
  inputs:=map[string]Tensor{}
 `)
 	for i, k := range p.Inputs {
-		if p.Optional[k] || p.Defaults[k] != nil {
+		if p.ImageInput != "" {
+			dims := p.Shapes[p.ImageInput]
+			fmt.Fprintf(code, `image:=in.%s
+ d:=image.Shape
+ if len(d)!=4 || d[1]!=%s || d[2]!=%s || d[3]!=%s {return Output{},fmt.Errorf("invalid image shape")}
+ inputs[%q]=Tensor{Rows:d[0],Cols:%s,Data:image.Data}
+ `, inputs[i], dims[1], dims[2], dims[3], k, p.Shapes[k][1])
+		} else if p.Optional[k] || p.Defaults[k] != nil {
 			fmt.Fprintf(code, "if in.%s!=nil{inputs[%q]=*in.%s}\n", inputs[i], k, inputs[i])
 		} else {
 			fmt.Fprintf(code, "inputs[%q]=in.%s\n", k, inputs[i])
