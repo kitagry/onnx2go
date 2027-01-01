@@ -68,6 +68,7 @@ def tensor_graph():
     op("Concat", "x x", "joined", axis=-1)
     op("Split", "x sizes", "first second", axis=1)
     op("Slice", "x starts ends axes", "sliced")
+    op("Slice", "x starts ends axes starts", "defaultslice")
     op("Reshape", "transposed dims", "restored", allowzero=0)
     op("Unsqueeze", "x axes", "left")
     op("MatMul", "left transposed", "matrix")
@@ -91,6 +92,13 @@ class TestTensor(unittest.TestCase):
         x = np.array([[0, 1, 3], [1, 2, 5]], dtype=np.int64)
         session = ort.InferenceSession(model.SerializeToString(), providers=["CPUExecutionProvider"])
         expected = session.run(None, {"ids": x})
+        for node in model.graph.node:
+            if node.output[0] == "defaultslice":
+                node.input[3] = ""
+            if node.output[0] == "unbiased":
+                node.input.append("")
+                node.output.extend(["", ""])
+        onnx.checker.check_model(model)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             onnx.save(model, root / "test.onnx")

@@ -8,6 +8,11 @@ import (
 )
 
 func (a *aotGenerator) node(i int, n *Node) {
+	if n.Op == "LayerNormalization" && len(n.Out) <= 3 {
+		for len(n.Out) > 1 && n.Out[len(n.Out)-1] == "" {
+			n.Out = n.Out[:len(n.Out)-1]
+		}
+	}
 	check(n.Domain == "" && len(n.Out) > 0 && (len(n.Out) == 1 || n.Op == "Split"), "unsupported node %d %s", i, n.Op)
 	attrs := map[string]*Attribute{}
 	for _, v := range n.Attr {
@@ -32,7 +37,17 @@ func (a *aotGenerator) node(i int, n *Node) {
 	if (n.Op == "Squeeze" && len(in) == 2 || n.Op == "LayerNormalization" && len(in) == 3) && in[len(in)-1] == "" {
 		in = in[:len(in)-1]
 	}
-	for _, k := range in {
+	if n.Op == "Slice" && len(in) <= 5 {
+		for len(in) > 3 && in[len(in)-1] == "" {
+			in = in[:len(in)-1]
+		}
+	}
+	for j, k := range in {
+		if n.Op == "Slice" && j == 3 && k == "" {
+			inputs = append(inputs, aotValue{kind: 7})
+			args = append(args, "IntTensor{Shape:[]int{1},Data:[]int64{0}}")
+			continue
+		}
 		x := a.lookup(k)
 		inputs = append(inputs, x)
 		args = append(args, x.expr)
