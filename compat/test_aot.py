@@ -81,7 +81,7 @@ func main(){
                 np.testing.assert_array_equal(np.frombuffer(got, "<f4"), np.concatenate(expected).ravel())
 
     def test_invalid(self):
-        for cause in ("unsupported", "missing", "duplicate", "shape", "flags"):
+        for cause in ("unsupported", "missing", "duplicate", "shape", "unreachable", "dimension", "flags"):
             with self.subTest(cause=cause), tempfile.TemporaryDirectory() as tmp:
                 model = graph(False)
                 nodes = model.graph.node
@@ -94,6 +94,11 @@ func main(){
                     nodes[0].output[0] = "x"
                 elif cause == "shape":
                     model.graph.input[0].type.tensor_type.shape.dim[1].dim_value = 3
+                elif cause == "unreachable":
+                    nodes.append(h.make_node("Add", ["x", "x"], ["unused"]))
+                elif cause == "dimension":
+                    for value in (model.graph.input[0], model.graph.output[0]):
+                        value.type.tensor_type.shape.dim[0].dim_value = 2**63 - 1
                 else:
                     flags.append("--bert")
                 path = Path(tmp) / "test.onnx"

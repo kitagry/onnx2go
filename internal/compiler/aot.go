@@ -8,7 +8,6 @@ import (
 	"go/format"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -87,9 +86,12 @@ func (a *aotGenerator) shape(v *Value) []int {
 	ds := dimensions(v)
 	check(v.Type.Optional == nil && v.Type.Tensor.Kind == 1 && len(ds) == 2, "expected FP32 matrix %q", v.Name)
 	var shape []int
-	for _, d := range ds {
-		n, err := strconv.Atoi(d)
-		if err != nil {
+	for i, d := range ds {
+		var n int
+		if size := v.Type.Tensor.Shape.Dims[i].Size; size != nil {
+			check(*size <= math.MaxInt/4, "dimension too large for %q", v.Name)
+			n = int(*size)
+		} else {
 			if a.symbols[d] == 0 {
 				a.symbols[d] = -len(a.symbols) - 1
 			}
@@ -154,6 +156,16 @@ func (a *aotGenerator) generate(g *Graph) {
 		shape := a.shape(v)
 		check(slices.Equal(x.shape, shape), "output shape mismatch %q", v.Name)
 		fmt.Fprintf(c, "if err:=validate(%s,%#v,dims);err!=nil{return Output{},err}\nout.%s=output(%s)\n", x.expr, shape, outputs[i], x.expr)
+	}
+	needed := map[string]bool{}
+	for _, v := range g.Outputs {
+		needed[v.Name] = true
+	}
+	for i, n := range slices.Backward(g.Nodes) {
+		check(slices.ContainsFunc(n.Out, func(k string) bool { return needed[k] }), "unreachable node %d", i)
+		for _, k := range n.In {
+			needed[k] = true
+		}
 	}
 	c.WriteString("return out,nil}\n")
 }
