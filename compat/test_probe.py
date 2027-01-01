@@ -25,8 +25,8 @@ class Compatibility(unittest.TestCase):
                 def value(name):
                     return helper.make_tensor_value_info(name, TensorProto.FLOAT, [1, 4])
 
-                graph = helper.make_graph([helper.make_node(op, ["input"], ["output"])],
-                                          "tiny", [value("input")], [value("output")])
+                graph = helper.make_graph([helper.make_node(op, ["input"], ["output.1"])],
+                                          "tiny", [value("input")], [value("output.1")])
                 model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)],
                                           ir_version=8)
                 path.write_bytes(model.SerializeToString())
@@ -42,7 +42,11 @@ class Compatibility(unittest.TestCase):
             pin["sha256"] = "bad"
             self.assertEqual(probe(cli, path, pin)["fetch"], "fail")
 
+    def test_dimensions(self):
+        with self.assertRaises(AssertionError):
+            compare({"Shape": [1, -1], "Data": [1, 2]}, np.array([[1, 2]]))
+
     def test_comparison(self):
         for actual in ([[1]], [1.1], [np.inf], [np.nan]):
             with self.assertRaises(AssertionError):
-                compare(np.array(actual), np.array([1.0]))
+                compare({"Shape": list(np.shape(actual)), "Data": actual}, np.array([1.0]))

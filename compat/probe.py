@@ -25,10 +25,6 @@ def build(root):
     return cli
 
 
-def field(name):
-    return "".join(word.capitalize() for word in name.split("_"))
-
-
 def inputs(names):
     if names == ["input"]:
         return {"input": np.array([[5.1, -0.2, 1.4, 0.2]], dtype=np.float32)}
@@ -45,8 +41,10 @@ def tensor(array):
     return dict(Shape=array.shape, Data=data)
 
 
-def compare(actual, expected):
-    np.testing.assert_equal(actual.shape, expected.shape)
+def compare(value, expected):
+    shape = value["Shape"] if "Shape" in value else [value["Rows"], value["Cols"]]
+    np.testing.assert_equal(tuple(shape), expected.shape)
+    actual = np.array(value["Data"], dtype=np.float32).reshape(shape)
     np.testing.assert_equal(np.isfinite(actual).all() and np.isfinite(expected).all(), True)
     np.testing.assert_allclose(actual, expected, atol=1e-5, rtol=1e-4)
     return float(np.max(np.abs(actual - expected)))
@@ -57,11 +55,8 @@ def reference(path, feed, output):
     options.intra_op_num_threads = 1
     session = ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
     errors = {}
-    for info, expected in zip(session.get_outputs(), session.run(None, feed), strict=True):
-        value = output[field(info.name)]
-        shape = value["Shape"] if "Shape" in value else [value["Rows"], value["Cols"]]
-        actual = np.array(value["Data"], dtype=np.float32).reshape(shape)
-        errors[info.name] = compare(actual, expected)
+    for info, expected, value in zip(session.get_outputs(), session.run(None, feed), output, strict=True):
+        errors[info.name] = compare(value, expected)
     return errors
 
 
@@ -92,7 +87,7 @@ def probe(cli, path, pin):
             result[stage] = "pass"
             stage = "run"
             feed = inputs(names)
-            data = json.dumps({field(k): tensor(v) for k, v in feed.items()})
+            data = json.dumps([tensor(feed[name]) for name in names])
             weights, = (work / "model").rglob("*.bin")
             output = json.loads(command(["./infer", weights], work, data))
             result[stage] = "pass"

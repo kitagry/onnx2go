@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"os"
+	"reflect"
 
 	"example.org/probe/model"
 )
@@ -18,8 +20,21 @@ func main() {
 	m, err := model.Load(os.Args[1])
 	check(err)
 	var input model.Input
-	check(json.UnmarshalRead(os.Stdin, &input, json.RejectUnknownMembers(true)))
+	var tensors []jsontext.Value
+	check(json.UnmarshalRead(os.Stdin, &tensors))
+	fields := reflect.ValueOf(&input).Elem()
+	if len(tensors) != fields.NumField() {
+		panic("input count mismatch")
+	}
+	for i, data := range tensors {
+		check(json.Unmarshal(data, fields.Field(i).Addr().Interface(), json.RejectUnknownMembers(true)))
+	}
 	out, err := m.Run(context.Background(), input)
 	check(err)
-	check(json.MarshalWrite(os.Stdout, out))
+	values := reflect.ValueOf(out)
+	outputs := make([]any, values.NumField())
+	for i := range outputs {
+		outputs[i] = values.Field(i).Interface()
+	}
+	check(json.MarshalWrite(os.Stdout, outputs))
 }

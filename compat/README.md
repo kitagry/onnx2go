@@ -26,3 +26,21 @@ and comparison with CPU ONNX Runtime. The probe exits nonzero if any model
 fails. Later stages are marked `not run`. Each supported signature has one
 fixed input, without tokenization. All output shapes must match and each
 finite value must be within `1e-5 + 1e-4 * abs(reference)`.
+
+## Results
+
+All ten files passed fetch and parse. A generation failure skips import,
+execution and ORT. Passing rows include the maximum absolute error.
+
+| Model | Result |
+|---|---|
+| BGE small English v1.5 | Generation failed on the embedding table shape |
+| Iris classification | Generation failed on Gemm |
+| ModernBERT base | Generation failed on the two-input encoder opset requirements |
+| Fashion MNIST MLP | Generation failed on rank-four input |
+| Japanese reranker xsmall v2 | Pass, 5.96e-7 |
+| Static embedding Japanese | Generation failed on INT32 |
+| Multilingual E5 small | Pass, 1.16e-6 |
+| ResNet18 v1-7 | Generation failed on opset 8 |
+| Multilingual MiniLM L12 v2 | Pass, 1.43e-6 |
+| MNIST classifier MLP | Generation failed on rank-four input |
