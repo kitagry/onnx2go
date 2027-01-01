@@ -38,13 +38,15 @@ def check(cli, pin, directory):
         if directory is None:
             path = Path(tmp) / "model.onnx"
             url = "https://huggingface.co/{repo}/resolve/{revision}/{path}".format(**pin)
-            download = subprocess.run([
+            args = [
                 "curl", "-q", "--silent", "--fail", "--location", "--proto", "=https",
                 "--retry", "2", "--max-time", "300", "--output", path, url,
-            ])
-            if download.returncode:
-                return dict(dict.fromkeys(STAGES, "not run"), fetch="fail",
-                            reason=f"curl exit {download.returncode}")
+            ]
+            try:
+                subprocess.run(args, check=True)
+            except (OSError, subprocess.CalledProcessError) as exc:
+                reason = exc.strerror if isinstance(exc, OSError) else f"exit {exc.returncode}"
+                return dict(dict.fromkeys(STAGES, "not run"), fetch="fail", reason=f"curl: {reason}")
         else:
             path = directory / (pin["repo"].replace("/", "_") + ".onnx")
         return probe(cli, path, pin)

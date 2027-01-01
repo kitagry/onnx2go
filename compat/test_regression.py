@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -51,13 +52,15 @@ class Regression(unittest.TestCase):
     @patch("subprocess.run")
     def test_download_failure(self, run):
         pin = select(json.loads((HERE / "models.json").read_text()))[0]
-        run.return_value.returncode = 22
+        run.side_effect = subprocess.CalledProcessError(22, "curl")
         result = check(Path("cli"), pin, None)
         self.assertIn("https://huggingface.co/{repo}/resolve/{revision}/{path}".format(**pin),
                       run.call_args.args[0])
         self.assertEqual(result["fetch"], "fail")
         self.assertEqual(result["parse"], "not run")
         self.assertEqual(status([result]), 2)
+        run.side_effect = FileNotFoundError(2, "No such file")
+        self.assertEqual(status([check(Path("cli"), pin, None)]), 2)
 
     def test_exit_status(self):
         passed = {"fetch": "pass", "ort": "pass"}
