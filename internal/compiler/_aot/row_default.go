@@ -2,4 +2,8 @@
 
 package model
 
-func rowProduct(a, b, p []float32) { scalarRow(a, b, p) }
+type rowBuffer [0]float32
+
+func (*rowBuffer) partial(m, n int) []float32 { return make([]float32, n) }
+
+func rowProduct(a, b, p []float32, k, n, length int) { scalarRow(a[:length], b, p) }
