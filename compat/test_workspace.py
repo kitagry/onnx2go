@@ -71,14 +71,27 @@ class TestWorkspace(unittest.TestCase):
                 self.assertNotIn("ws.release(" + name + ")", code)
             (net / "workspace_test.go").write_text('''package net
 import("context";"slices";"sync";"testing")
+func TestCapacityClasses(t *testing.T){
+ var ws workspace
+ var buffers []Tensor
+ for n:=512;n<544;n++{
+  x:=allocate[float32]([]int{n})
+  buffers=append(buffers,x)
+  ws.release(x)
+ }
+ for _,x:=range buffers{
+  data:=ws.take(len(x.Data))
+  if &data[0]!=&x.Data[0]{t.Fatal("discarded matching capacity",len(data))}
+ }
+ if ws.retained!=0{t.Fatal("stale accounting",ws.retained)}
+}
 func TestRetainedCapacity(t *testing.T){
  var ws workspace
  const limit=1<<22
  ws.release(Tensor{[]int{512},make([]float32,512,limit)})
- ws.release(allocate[float32]([]int{1024}))
- retained:=0
- for _,buf:=range ws.free{retained+=cap(buf)}
- if retained>limit{t.Fatal("retained floats",retained)}
+ other:=allocate[float32]([]int{1024})
+ ws.release(other)
+ if ws.retained>limit||&ws.take(1024)[0]==&other.Data[0]{t.Fatal("retained floats",ws.retained)}
  if got:=cap(ws.take(512));got!=512{t.Fatal("oversized backing array",got)}
  if got:=cap(ws.take(limit));got!=limit||ws.retained!=0{t.Fatal("lost exact match",got,ws.retained)}
 }

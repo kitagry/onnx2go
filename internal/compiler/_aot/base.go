@@ -109,17 +109,19 @@ func allocate[T scalar](shape []int, pool ...*workspace) tensor[T] {
 const minBufferSize = 512
 
 type workspace struct {
-	free     [16][]float32
+	free     map[int][][]float32
 	retained int
 }
 
 func (w *workspace) take(n int) []float32 {
-	for i, d := range &w.free {
-		if cap(d) == n {
-			w.free[i] = nil
-			w.retained -= n
-			return d[:n]
-		}
+	buffers := w.free[n]
+	if len(buffers) == 0 {
+		return make([]float32, n)
 	}
-	return make([]float32, n)
+	last := len(buffers) - 1
+	data := buffers[last]
+	buffers[last] = nil
+	w.free[n] = buffers[:last]
+	w.retained -= n
+	return data[:n]
 }
