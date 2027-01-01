@@ -82,6 +82,7 @@ type aotValue struct {
 }
 type aotGenerator struct {
 	normalized map[string]bool
+	packed     map[string]bool
 	values     map[string]aotValue
 	symbols    map[string]int
 	sources    map[string]bool
@@ -202,7 +203,13 @@ func (a *aotGenerator) weights(g *Graph) {
 		a.counts[t.Kind]++
 		a.constants[t] = v
 	}
+	a.packed = packedWeights(g)
 	for _, t := range g.Weights {
+		if a.packed[t.Name] {
+			a.sources["product_amd64"] = true
+			a.sources["product_default"] = true
+			fmt.Fprintf(c, "pack(%s)\n", a.constants[t].expr)
+		}
 		a.define(t.Name, a.constants[t])
 	}
 	fmt.Fprintf(c, "return p}\nconst floatCount=%d\n", floatCount)
@@ -250,4 +257,30 @@ func (a *aotGenerator) generate(g *Graph) {
 		}
 	}
 	c.WriteString("return out,nil}\n")
+}
+
+func packedWeights(g *Graph) map[string]bool {
+	eligible := map[string]bool{}
+	for _, n := range g.Nodes {
+		if n.Op == "MatMul" && len(n.In) == 2 {
+			eligible[n.In[1]] = true
+		}
+	}
+	for _, n := range g.Nodes {
+		for j, k := range n.In {
+			if n.Op != "MatMul" || j != 1 {
+				delete(eligible, k)
+			}
+		}
+	}
+	for _, v := range g.Outputs {
+		delete(eligible, v.Name)
+	}
+	packed := map[string]bool{}
+	for _, w := range g.Weights {
+		if eligible[w.Name] && w.Kind == 1 && len(w.Dims) == 2 && w.Dims[0]%256 == 0 && w.Dims[1]%48 == 0 {
+			packed[w.Name] = true
+		}
+	}
+	return packed
 }

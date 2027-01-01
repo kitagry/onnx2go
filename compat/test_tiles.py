@@ -1,0 +1,71 @@
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import numpy as np
+import onnx
+from onnx import helper as h
+
+
+class TestTiles(unittest.TestCase):
+    def test_products(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            nodes, weights, outputs, inputs = [], [], [], []
+            for i, (k, n) in enumerate(((256, 96), (512, 48), (258, 49), (258, 768))):
+                x, w, y = (f"{prefix}{i}" for prefix in "xwy")
+                inputs.append(h.make_tensor_value_info(x, 1, ["B", k]))
+                outputs.append(h.make_tensor_value_info(y, 1, ["B", n]))
+                values = np.random.default_rng(i).normal(size=(k, n)).astype(np.float32)
+                weights.append(onnx.numpy_helper.from_array(values, w))
+                nodes.append(h.make_node("MatMul", [x, w], [y]))
+            outputs.append(h.make_tensor_value_info("shared", 1, [256, 48]))
+            weights.append(onnx.numpy_helper.from_array(np.ones((256, 48), dtype=np.float32), "shared"))
+            nodes.append(h.make_node("MatMul", ["x0", "shared"], ["also"]))
+            outputs.append(h.make_tensor_value_info("also", 1, ["B", 48]))
+            model = h.make_model(h.make_graph(nodes, "tiles", inputs, outputs, weights),
+                                 opset_imports=[h.make_opsetid("", 18)], ir_version=9)
+            onnx.save(model, root / "test.onnx")
+            subprocess.run(["go", "run", "./cmd/onnx2go", "generate", root / "test.onnx",
+                            "--aot", "--output", root / "net"], check=True,
+                           cwd=Path(__file__).resolve().parents[1])
+            self.assertTrue((root / "net/product_amd64.go").is_file())
+            code = (root / "net/model.go").read_text()
+            self.assertEqual(code.count("pack(p.weights["), 2)
+            self.assertEqual(code.count(":= packedProduct("), 2)
+            (root / "net/tiles_test.go").write_text('''package net
+import("context";"os";"encoding/binary";"math";"math/rand/v2";"slices";"testing")
+func TestProducts(t *testing.T){
+ raw,err:=os.ReadFile("weights.bin");if err!=nil{t.Fatal(err)}
+ p,err:=Load("weights.bin");if err!=nil{t.Fatal(err)}
+ for _,m:=range []int{1,4,5,7,10,13}{
+  data:=func(k int)Tensor{
+   x:=Tensor{Shape:[]int{m,k},Data:make([]float32,m*k)}
+   for i:=range x.Data{x.Data[i]=rand.Float32()-.5}
+   return x
+  }
+  in:=Input{data(256),data(512),data(258),data(258)}
+  out,err:=p.Run(context.Background(),in);if err!=nil{t.Fatal(err)}
+  start:=0
+  for i,x:=range []Tensor{in.X0,in.X1,in.X2,in.X3}{
+   got:=[]Tensor{out.Y0,out.Y1,out.Y2,out.Y3}[i]
+   w:=p.weights[i]
+   w.Data=make([]float32,len(w.Data))
+   for j:=range w.Data{w.Data[j]=math.Float32frombits(binary.LittleEndian.Uint32(raw[start:]));start+=4}
+   want:=matMul(x,w)
+   if !slices.Equal(got.Data,want.Data)||!slices.Equal(got.Shape,want.Shape){t.Fatalf("%d rows product %d",m,i)}
+  }
+ }
+}''')
+            subprocess.run(["go", "test", "."], cwd=root / "net", check=True,
+                           env=dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="-buildvcs=false"))
+            env = dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="-buildvcs=false",
+                       GOOS="linux", GOARCH="amd64", GOAMD64="v4", GOEXPERIMENT="simd")
+            subprocess.run(["go", "test", "-c", "-o", "tile.test", "."],
+                           cwd=root / "net", check=True, env=env)
+            info = Path("/proc/cpuinfo")
+            flags = {"avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"}
+            if info.exists() and flags.issubset(info.read_text().split()):
+                subprocess.run(["./tile.test"], cwd=root / "net", check=True)
