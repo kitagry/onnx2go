@@ -2,7 +2,7 @@ package model
 
 import "slices"
 
-func concat[T scalar](dim int64, xs ...tensor[T]) tensor[T] {
+func concat[T scalar](pool *workspace, dim int64, xs ...tensor[T]) tensor[T] {
 	s := slices.Clone(xs[0].Shape)
 	j := axis(dim, len(s))
 	s[j] = 0
@@ -11,7 +11,7 @@ func concat[T scalar](dim int64, xs ...tensor[T]) tensor[T] {
 		require(x.Shape[j] <= 1<<30-s[j], "Concat size")
 		s[j] += x.Shape[j]
 	}
-	y := allocate[T](s)
+	y := allocate[T](s, pool)
 	pos := 0
 	for i := range size(s[:j]) {
 		for _, x := range xs {

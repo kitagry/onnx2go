@@ -241,8 +241,20 @@ func (a *aotGenerator) generate(g *Graph) {
 		fmt.Fprintf(c, "if err:=validate(%s,%#v,dims);err!=nil{return Output{},err}\n", x.expr, x.shape)
 	}
 	a.normalized = erfInputs(g)
+	releases := bufferReleases(g)
 	for i, n := range g.Nodes {
 		a.node(i, n)
+		for _, name := range releases[i] {
+			v := a.lookup(name)
+			if v.kind != 1 {
+				continue
+			}
+			if !a.sources["release"] {
+				c.WriteString("var ws workspace\n")
+				a.sources["release"] = true
+			}
+			fmt.Fprintf(c, "ws.release(%s)\n", v.expr)
+		}
 	}
 	c.WriteString("if err:=ctx.Err();err!=nil{return Output{},err}\nvar out Output\n")
 	needed := map[string]bool{}

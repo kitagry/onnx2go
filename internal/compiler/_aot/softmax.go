@@ -2,11 +2,11 @@ package model
 
 import "slices"
 
-func softmax(x Tensor, dim int64) Tensor {
+func softmax(x Tensor, dim int64, pool ...*workspace) Tensor {
 	require(dim == -1 || dim == int64(len(x.Shape)-1), "expected last axis")
 	require(len(x.Shape) > 0, "Softmax rank")
 	n := x.Shape[len(x.Shape)-1]
-	y := allocate[float32](x.Shape)
+	y := allocate[float32](x.Shape, pool...)
 	for i := 0; i < len(x.Data); i += n {
 		row := x.Data[i:][:n]
 		peak := slices.Max(row)

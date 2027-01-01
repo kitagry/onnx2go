@@ -5,7 +5,7 @@ import (
 	"slices"
 )
 
-func layerNormalization(x, scale, bias Tensor, dim int64, epsilon float32) Tensor {
+func layerNormalization(x, scale, bias Tensor, dim int64, epsilon float32, pool ...*workspace) Tensor {
 	require(dim == -1 || dim == int64(len(x.Shape)-1), "expected last axis")
 	require(len(x.Shape) > 0, "LayerNormalization rank")
 	n := x.Shape[len(x.Shape)-1]
@@ -16,7 +16,7 @@ func layerNormalization(x, scale, bias Tensor, dim int64, epsilon float32) Tenso
 		}
 		return t.Data[offset(index, x.Shape, t.Shape)]
 	}
-	y := allocate[float32](x.Shape)
+	y := allocate[float32](x.Shape, pool...)
 	for i := 0; i < len(x.Data); i += n {
 		row := x.Data[i:][:n]
 		var sum float64

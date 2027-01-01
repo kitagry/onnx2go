@@ -147,6 +147,7 @@ func main(){
                             "--output", root / "net", "--aot"], cwd=ROOT, check=True)
             code = "\n".join(p.read_text() for p in (root / "net").rglob("*.go"))
             self.assertEqual(declaration_count(code, "relu"), 1)
+            self.assertNotIn("func (w *workspace) release(", code)
             self.assertEqual(declaration_count(code, "matMul"), 0)
             self.assertEqual(declaration_count(code, "add"), 0)
             subprocess.run(["go", "build", "."], cwd=root / "net", check=True,

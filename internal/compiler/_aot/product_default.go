@@ -2,5 +2,5 @@
 
 package model
 
-func pack(Tensor)                      {}
-func packedProduct(x, w Tensor) Tensor { return matMul(x, w) }
+func pack(Tensor)                                          {}
+func packedProduct(x, w Tensor, pool ...*workspace) Tensor { return matMul(x, w, pool...) }

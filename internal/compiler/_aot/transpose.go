@@ -1,6 +1,6 @@
 package model
 
-func transpose[T scalar](x tensor[T], perm []int64) tensor[T] {
+func transpose[T scalar](x tensor[T], perm []int64, pool ...*workspace) tensor[T] {
 	if perm == nil {
 		perm = make([]int64, len(x.Shape))
 		for i := range perm {
@@ -23,7 +23,7 @@ func transpose[T scalar](x tensor[T], perm []int64) tensor[T] {
 		s[i] = x.Shape[d]
 		strides[i] = source[d]
 	}
-	y := allocate[T](s)
+	y := allocate[T](s, pool...)
 	outer := transposeAxes(perm)
 	n := size(s[outer:])
 	pos := make([]int, outer)
