@@ -61,3 +61,11 @@ func TestProducts(t *testing.T){
 }''')
             subprocess.run(["go", "test", "."], cwd=root / "net", check=True,
                            env=dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="-buildvcs=false"))
+            env = dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="-buildvcs=false",
+                       GOOS="linux", GOARCH="amd64", GOAMD64="v4", GOEXPERIMENT="simd")
+            subprocess.run(["go", "test", "-c", "-o", "tile.test", "."],
+                           cwd=root / "net", check=True, env=env)
+            info = Path("/proc/cpuinfo")
+            flags = {"avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"}
+            if info.exists() and flags.issubset(info.read_text().split()):
+                subprocess.run(["./tile.test"], cwd=root / "net", check=True)
