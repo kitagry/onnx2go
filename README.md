@@ -29,7 +29,7 @@ Quantization can change rankings. Compare against the same graph with ONNX Runti
 
 ## Direct node calls
 
-Use `onnx2go generate model.onnx --output ./net --aot` for default opset 18 FP32 matrices with MatMul, Add (equal shapes or row bias), Relu and inline initializers. Supply `net.Tensor{Shape: []int{rows, cols}, Data: values}` to the typed input. Named dimensions must match. Nodes must be in dependency order. The package includes only the operators used and calls them in order without fusion. Choose either `--aot` or `--bert`.
+Use `onnx2go generate model.onnx --output ./net --aot` for default opset 18 FP32 matrices with MatMul, Add (equal shapes or row bias), Relu and inline initializers. Supply `net.Tensor{Shape: []int{rows, cols}, Data: values}` to the typed input. Named dimensions must match. MatMul outputs are limited to 2^30 elements or the platform byte limit, whichever is smaller. Nodes must be in dependency order. The package includes only the operators used and calls them in order without fusion. Choose either `--aot` or `--bert`.
 
 ## Matrix graphs
 

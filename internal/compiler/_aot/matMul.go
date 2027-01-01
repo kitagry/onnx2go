@@ -7,7 +7,7 @@ import (
 
 func matMul(a, b Tensor) (Tensor, error) {
 	m, k, n := a.Shape[0], a.Shape[1], b.Shape[1]
-	if k != b.Shape[0] || m > math.MaxInt/4/n {
+	if k != b.Shape[0] || m > min(math.MaxInt/4, 1<<30)/n {
 		return Tensor{}, fmt.Errorf("invalid MatMul shape")
 	}
 	y := make([]float32, m*n)

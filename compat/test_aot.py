@@ -126,3 +126,26 @@ func main(){
             self.assertNotIn("func add(", code)
             subprocess.run(["go", "build", "."], cwd=root / "net", check=True,
                            env=dict(os.environ, GOWORK="off", GOPROXY="off", GOFLAGS="-buildvcs=false"))
+
+    def test_large_product(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            x = h.make_tensor_value_info("x", 1, ["M", 1])
+            w = h.make_tensor_value_info("w", 1, [1, "N"])
+            y = h.make_tensor_value_info("y", 1, ["M", "N"])
+            nodes = [h.make_node("MatMul", ["x", "w"], ["y"])]
+            model = h.make_model(h.make_graph(nodes, "outer", [x, w], [y]),
+                                 opset_imports=[h.make_opsetid("", 18)], ir_version=9)
+            onnx.save(model, root / "test.onnx")
+            subprocess.run(["go", "run", "./cmd/onnx2go", "generate", root / "test.onnx",
+                            "--aot", "--output", root / "net"], cwd=ROOT, check=True)
+            (root / "net" / "outer_test.go").write_text('''package net
+import ("testing";"context")
+func TestOverflow(t *testing.T){
+ const n=1<<24
+ data:=make([]float32,n)
+ _,err:=(Program{}).Run(context.Background(),Input{X:Tensor{[]int{n,1},data},W:Tensor{[]int{1,n},data}})
+ if err==nil{t.Fatal("accepted oversized product")}
+}''')
+            subprocess.run(["go", "test", "."], cwd=root / "net", check=True,
+                           env=dict(os.environ, GOWORK="off", GOPROXY="off", GOFLAGS="-buildvcs=false"))
