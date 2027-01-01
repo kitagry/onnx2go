@@ -1,0 +1,24 @@
+package model
+
+func transpose[T scalar](x tensor[T], perm []int64) tensor[T] {
+	require(len(perm) == len(x.Shape), "Transpose rank")
+	s := make([]int, len(perm))
+	strides := make([]int, len(s))
+	seen := make([]bool, len(s))
+	for i, d := range perm {
+		require(d >= 0 && d < int64(len(s)) && !seen[d], "Transpose permutation")
+		seen[d] = true
+		s[i] = x.Shape[d]
+		strides[i] = size(x.Shape[d+1:])
+	}
+	y := allocate[T](s)
+	for i := range y.Data {
+		index, q := 0, i
+		for j := len(s) - 1; j >= 0; j-- {
+			index += q % s[j] * strides[j]
+			q /= s[j]
+		}
+		y.Data[i] = x.Data[index]
+	}
+	return y
+}

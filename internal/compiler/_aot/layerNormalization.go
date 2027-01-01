@@ -1,0 +1,33 @@
+package model
+
+import "math"
+
+func layerNormalization(x, scale, bias Tensor, epsilon float32) Tensor {
+	require(len(x.Shape) > 0, "LayerNormalization rank")
+	n := x.Shape[len(x.Shape)-1]
+	require(len(scale.Shape) == 1 && len(bias.Shape) == 1 && len(scale.Data) == n && len(bias.Data) == n, "LayerNormalization parameters")
+	y := allocate[float32](x.Shape)
+	for i := 0; i < len(x.Data); i += n {
+		row := x.Data[i:][:n]
+		var sum float64
+		for _, v := range row {
+			sum += float64(v)
+		}
+		mean := float32(sum / float64(n))
+		var squares [8]float32
+		for j, v := range row {
+			d := float64(v - mean)
+			squares[j%8] = float32(math.FMA(d, d, float64(squares[j%8])))
+		}
+		for step := 4; step > 0; step /= 2 {
+			for j := range step {
+				squares[j] += squares[j+step]
+			}
+		}
+		inv := 1 / float32(math.Sqrt(float64(squares[0]/float32(n)+epsilon)))
+		for j, v := range row {
+			y.Data[i+j] = (v-mean)*inv*scale.Data[j] + bias.Data[j]
+		}
+	}
+	return y
+}

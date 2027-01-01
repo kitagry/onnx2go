@@ -9,11 +9,18 @@ import (
 	"slices"
 )
 
-type Tensor struct {
+type scalar interface{ float32 | int64 | bool }
+type Tensor = tensor[float32]
+type IntTensor = tensor[int64]
+type BoolTensor = tensor[bool]
+type tensor[T scalar] struct {
 	Shape []int
-	Data  []float32
+	Data  []T
 }
-type Program struct{ weights []Tensor }
+type Program struct {
+	weights []Tensor
+	ints    []IntTensor
+}
 
 func Load(path string) (Program, error) {
 	raw, err := os.ReadFile(path)
@@ -27,9 +34,9 @@ func Load(path string) (Program, error) {
 	for i := range data {
 		data[i] = math.Float32frombits(binary.LittleEndian.Uint32(raw[4*i:]))
 	}
-	return weights(data), nil
+	return weights(data, raw), nil
 }
-func validate(t Tensor, dims []int, symbols map[int]int) error {
+func validate[T scalar](t tensor[T], dims []int, symbols map[int]int) error {
 	if len(t.Shape) != len(dims) {
 		return fmt.Errorf("invalid rank")
 	}
@@ -52,12 +59,34 @@ func validate(t Tensor, dims []int, symbols map[int]int) error {
 	}
 	return finite(t)
 }
-func output(t Tensor) Tensor { return Tensor{slices.Clone(t.Shape), slices.Clone(t.Data)} }
-func finite(t Tensor) error {
-	for _, f := range t.Data {
+func output[T scalar](t tensor[T]) tensor[T] {
+	return tensor[T]{slices.Clone(t.Shape), slices.Clone(t.Data)}
+}
+func finite[T scalar](t tensor[T]) error {
+	data, _ := any(t.Data).([]float32)
+	for _, f := range data {
 		if math.Float32bits(f)&0x7f800000 == 0x7f800000 {
 			return fmt.Errorf("nonfinite value")
 		}
 	}
 	return nil
+}
+
+type invalid string
+
+func require(ok bool, msg string) {
+	if !ok {
+		panic(invalid(msg))
+	}
+}
+func size(shape []int) int {
+	n := 1
+	for _, d := range shape {
+		require(d > 0 && d <= min(math.MaxInt/8, 1<<30)/n, "invalid or oversized shape")
+		n *= d
+	}
+	return n
+}
+func allocate[T scalar](shape []int) tensor[T] {
+	return tensor[T]{shape, make([]T, size(shape))}
 }

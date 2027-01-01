@@ -47,8 +47,9 @@ class TestAOT(unittest.TestCase):
                 self.assertGreater(code.rindex("ctx.Err()"), code.rindex(":= add("))
                 self.assertGreater(code.rindex("ctx.Err()"), code.rindex(":= relu("))
                 for op in ("matMul", "add", "relu"):
-                    self.assertEqual(code.count(op + "("), 2)
-                for unused in ("func mul(", "func softmax(", "onnx2go/runtime", "Step{"):
+                    self.assertEqual(code.count("func " + op), 1)
+                    self.assertEqual(code.count(":= " + op + "("), 1)
+                for unused in ("func mul", "func softmax(", "onnx2go/runtime", "Step{"):
                     self.assertNotIn(unused, code)
                 (root / "main.go").write_text('''package main
 import ("context"; "math"; "example.org/client/net"; "encoding/binary"; "os")
@@ -87,7 +88,7 @@ func main(){
                 nodes = model.graph.node
                 flags = ["--aot"]
                 if cause == "unsupported":
-                    nodes[-1].op_type = "Sin"
+                    nodes[-1].op_type = "Tan"
                 elif cause == "missing":
                     nodes[0].input[0] = "unknown"
                 elif cause == "duplicate":
@@ -123,7 +124,7 @@ func main(){
             code = "\n".join(p.read_text() for p in (root / "net").rglob("*.go"))
             self.assertIn("func relu(", code)
             self.assertNotIn("func matMul(", code)
-            self.assertNotIn("func add(", code)
+            self.assertNotIn("func add", code)
             subprocess.run(["go", "build", "."], cwd=root / "net", check=True,
                            env=dict(os.environ, GOWORK="off", GOPROXY="off", GOFLAGS="-buildvcs=false"))
 
