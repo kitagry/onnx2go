@@ -83,9 +83,7 @@ func (l layer) feedForward(ctx context.Context, x, z, y, q []float32) {
 	}
 	wi(y, l.a, nil, q)
 	addBias(q, l.aBias, nil)
-	for i, v := range q {
-		q[i] = v * (1 + float32(math.Erf(float64(v/float32(math.Sqrt2))))) * .5
-	}
+	activation(q)
 	wo(q, l.b, nil, x)
 	addBias(x, l.bBias, y)
 	normalize(x, l.scale, l.scaleBias, x)
@@ -165,20 +163,14 @@ func (t *Tokenizer) batch(ctx context.Context, q Request) ([]int64, []int64, int
 		}
 		var text string
 		if i == 0 {
-			text = q.Query
-			if !miniLM {
-				text = "query: " + text
-			}
+			text = queryPrefix + q.Query
 		} else {
-			text = q.Docs[i-1]
-			if !miniLM {
-				text = "passage: " + text
-			}
+			text = docPrefix + q.Docs[i-1]
 		}
 		ids := t.encode(text)
 		ids = ids[:min(len(ids), maxLength-2)]
-		rows[i] = append(append([]int64{0}, ids...), 2)
+		rows[i] = append(append([]int64{startID}, ids...), endID)
 		n = max(n, len(rows[i]))
 	}
-	return padded(rows, n, 1)
+	return padded(rows, n, padID)
 }

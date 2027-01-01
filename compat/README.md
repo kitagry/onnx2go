@@ -40,14 +40,21 @@ while read -r repo revision path; do
   curl -fL "https://huggingface.co/$repo/resolve/$revision/$path" \
     -o "$models/$(echo "$repo" | tr / _).onnx"
 done
+rev=$(jq -r '.[] | select(.repo == "BAAI/bge-small-en-v1.5").revision' compat/models.json)
+curl -fL "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/$rev/tokenizer.json" \
+  -o "$models/BAAI_bge-small-en-v1.5.tokenizer.json"
 GOEXPERIMENT=simd GOAMD64=v3 python compat/probe.py "$models"
 ```
+
+Set `BGE_MODEL` to the pinned ONNX path and run `go test ./internal/compiler -run TestBGE` to check model identity, module isolation and repeat generation. Run `go test ./cmd/onnx2go -run TestBGEHints` with the same variable to check CLI hints.
 
 Each JSON line reports local availability and SHA-256 (fetch), ONNX decoding
 and opsets (parse), CLI generation, an external Go build, typed inference
 and comparison with CPU ONNX Runtime. The probe exits nonzero if any model
-fails. Later stages are marked `not run`. Each supported signature has one
-fixed input, without tokenization. All output shapes must match and each
+fails. Later stages are marked `not run`. BGE also requires the pinned tokenizer above for local regression.
+The probe checks module files before running the documented `go get` in the temporary BGE module. Its nine batches check WordPiece inputs against Hugging Face, hidden states
+against ORT, normalized CLS embeddings, cosine scores and stable rankings.
+Other models use one fixed input without tokenization. All output shapes must match and each
 finite value must be within `1e-5 + 1e-4 * abs(reference)`.
 
 ## Results
@@ -57,7 +64,7 @@ execution and ORT. Passing rows include the maximum absolute error.
 
 | Model | Result |
 |---|---|
-| BGE small English v1.5 | Generation failed on the embedding table shape |
+| BGE small English v1.5 | Pass, 0 |
 | Iris classification | Pass, 1.19e-7 |
 | ModernBERT base | Generation failed on the two-input encoder opset requirements |
 | Fashion MNIST MLP | Pass, 4.77e-6 |
@@ -74,5 +81,4 @@ be a constant vector or a single-row matrix. A bias supplied as a graph
 input must have shape `[1, N]`. Softmax operates
 on matrix rows (axis 1 or -1). Both MNIST probes use a single
 `[1, 1, 28, 28]` image with 784 evenly spaced values from 0 to 1.
-Fashion MNIST uses Reshape. MNIST uses Flatten and inference BatchNormalization. BGE needs a different vocabulary,
-and the Japanese embedding graph also uses Loop.
+Fashion MNIST uses Reshape. MNIST uses Flatten and inference BatchNormalization. The Japanese embedding graph also uses Loop.

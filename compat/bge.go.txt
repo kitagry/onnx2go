@@ -1,0 +1,78 @@
+package main
+
+import (
+	"context"
+	"encoding/json/v2"
+	"os"
+	"reflect"
+	"strings"
+	"sync"
+
+	"example.org/probe/model"
+)
+
+func check(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func main() {
+	m, err := model.Load(os.Args[1])
+	check(err)
+	t, err := model.TokenizerFrom(os.Args[2])
+	check(err)
+	check(os.WriteFile("other.json", []byte(`{"model":{"type":"Unigram","vocab":[]}}`), 0600))
+	if _, err := model.TokenizerFrom("other.json"); err == nil {
+		panic("accepted wrong tokenizer")
+	}
+	weights, err := os.ReadFile(os.Args[1])
+	check(err)
+	weights[0] ^= 1
+	check(os.WriteFile("other.bin", weights, 0600))
+	if _, err := model.Load("other.bin"); err == nil {
+		panic("accepted changed weights")
+	}
+	p, err := model.NewPool(m, t, 8)
+	check(err)
+	var requests []model.Request
+	check(json.UnmarshalRead(os.Stdin, &requests))
+	ctx := context.Background()
+	predict := func(prefix string) (model.Input, model.Response) {
+		text := prefix + strings.Repeat("a", 101)
+		q := model.Request{Query: text, Docs: []string{text}}
+		input, err := t.Tokenize(ctx, q)
+		check(err)
+		result, err := p.Predict(ctx, q)
+		check(err)
+		return input, result
+	}
+	bad, got := predict("\xff")
+	clean, want := predict("\uFFFD")
+	if !reflect.DeepEqual(bad, clean) || !reflect.DeepEqual(got, want) {
+		panic("inconsistent UTF-8 replacement")
+	}
+	for i, q := range requests {
+		in, err := t.Tokenize(ctx, q)
+		check(err)
+		out, err := m.Run(ctx, in)
+		check(err)
+		got, err := p.Predict(ctx, q)
+		check(err)
+		if i == 0 {
+			var wg sync.WaitGroup
+			for range 8 {
+				wg.Go(func() {
+					v, err := p.Predict(ctx, q)
+					check(err)
+					if !reflect.DeepEqual(v, got) {
+						panic("concurrent prediction mismatch")
+					}
+				})
+			}
+			wg.Wait()
+		}
+		check(json.MarshalWrite(os.Stdout, []any{in, out.LastHiddenState, got}))
+		os.Stdout.WriteString("\n")
+	}
+}
