@@ -1,6 +1,9 @@
 package model
 
 func add[T float32 | int64](x, y tensor[T]) tensor[T] {
+	if z, ok := flatSum(x, y); ok {
+		return z
+	}
 	if len(x.Shape) == 2 && len(y.Shape) <= 2 || len(y.Shape) == 2 && len(x.Shape) <= 2 {
 		s := broadcast(x.Shape, y.Shape)
 		contiguous := func(t tensor[T]) bool { return len(t.Data) == 1 || t.Shape[len(t.Shape)-1] == s[1] }

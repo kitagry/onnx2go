@@ -60,6 +60,15 @@ func GenerateAOT(raw []byte, dir string, override *string) (err error) {
 		files["LICENSE-onnxruntime"] = license
 		a.sources["exponential"] = true
 	}
+	for _, op := range []string{"finite", "add", "mul", "erf"} {
+		if op == "finite" || a.sources[op] {
+			a.sources[op+"_amd64"] = true
+			a.sources[op+"_default"] = true
+		}
+	}
+	if a.sources["add"] || a.sources["mul"] {
+		a.sources["flat_amd64"] = true
+	}
 	for name := range a.sources {
 		src, err := aotFiles.ReadFile("_aot/" + name + ".go")
 		if err != nil {

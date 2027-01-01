@@ -108,8 +108,36 @@ class TestTensor(unittest.TestCase):
             (root / "go.mod").write_text("module example.org/client\n\ngo 1.27.0\n")
             subprocess.run(["go", "run", "./cmd/onnx2go", "generate", root / "test.onnx",
                             "--aot", "--output", root / "net"], cwd=ROOT, check=True)
+            for op in ("add", "mul", "erf", "finite"):
+                self.assertTrue((root / "net" / (op + "_amd64.go")).is_file(), op)
             (root / "net/limits_test.go").write_text('''package net
 import ("math";"testing")
+func TestFlatMath(t *testing.T){
+ for _,n:=range []int{1,15,16,17,32,63,97,1025}{
+  x:=allocate[float32]([]int{1,n})
+  y:=allocate[float32]([]int{n})
+  for i:=range x.Data{x.Data[i]=float32(i%109-54)/13;y.Data[i]=float32(i+1)/3}
+  for _,z:=range []Tensor{y,{nil,[]float32{.125}}}{
+   sum,prod:=add(x,z),mul(z,x)
+   for i,v:=range x.Data{
+    w:=z.Data[i%len(z.Data)]
+    if sum.Data[i]!=v+w||prod.Data[i]!=v*w{t.Fatal(n,i)}
+   }
+  }
+  e:=erf(x)
+  for i,v:=range x.Data{
+   if math.Abs(float64(e.Data[i])-math.Erf(float64(v)))>1e-6{t.Fatal(n,i,v,e.Data[i])}
+  }
+  for j:=range x.Data{
+   for _,bad:=range []float64{math.Inf(1),math.Inf(-1),math.NaN()}{
+    x.Data[j]=float32(bad)
+    if finite(x)==nil{t.Fatal(n,j,bad)}
+   }
+   x.Data[j]=-math.MaxFloat32
+  }
+  if finite(x)!=nil{t.Fatal(n)}
+ }
+}
 func TestTransposeRuns(t *testing.T){
  x:=allocate[int64]([]int{2,3,4,5})
  for i:=range x.Data{x.Data[i]=int64(i)}
@@ -189,6 +217,14 @@ func TestLimits(t *testing.T){
 ''')
             subprocess.run(["go", "test", "./net"], cwd=root, check=True,
                            env=dict(os.environ, GOWORK="off", GOFLAGS="-buildvcs=false"))
+            env = dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="-buildvcs=false",
+                       GOOS="linux", GOARCH="amd64", GOAMD64="v4", GOEXPERIMENT="simd")
+            subprocess.run(["go", "test", "-c", "-o", "tensor.test", "./net"],
+                           cwd=root, check=True, env=env)
+            info = Path("/proc/cpuinfo")
+            flags = {"avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"}
+            if info.exists() and flags.issubset(info.read_text().split()):
+                subprocess.run(["./tensor.test"], cwd=root, check=True)
             code = '''package main
 import ("context";"encoding/binary";"os";"example.org/client/net")
 func write(x any){if err:=binary.Write(os.Stdout,binary.LittleEndian,x);err!=nil{panic(err)}}
@@ -246,6 +282,9 @@ func main(){
                 got = np.frombuffer(result, "<f4").reshape(x.shape)
                 self.assertTrue(np.isfinite(got).all() and np.isfinite(ref).all())
                 np.testing.assert_allclose(got, ref, rtol=1e-5, atol=1e-6)
+                for op in ("add", "mul", "erf", "flat"):
+                    for suffix in ("_amd64.go", "_default.go"):
+                        self.assertEqual((net / (op + suffix)).exists(), op == "erf" and name == "Erf")
                 license_file = net / "LICENSE-onnxruntime"
                 if name in ("Erf", "Softmax"):
                     self.assertEqual(license_file.read_bytes(),
