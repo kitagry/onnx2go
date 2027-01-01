@@ -220,6 +220,7 @@ func (a *aotGenerator) node(i int, n *Node) {
 // Match MLAS rounding only for private normalization values that cannot reach a discrete or domain-sensitive operation.
 func erfInputs(g *Graph) map[string]bool {
 	uses := map[string]int{}
+	divisions := map[string]int{}
 	public := map[string]bool{}
 	for _, v := range g.Outputs {
 		public[v.Name] = true
@@ -229,6 +230,9 @@ func erfInputs(g *Graph) map[string]bool {
 		constants[t.Name] = t
 	}
 	for _, n := range g.Nodes {
+		if n.Op == "Div" && len(n.In) == 2 {
+			divisions[n.In[0]]++
+		}
 		for _, k := range n.In {
 			uses[k]++
 		}
@@ -260,7 +264,7 @@ func erfInputs(g *Graph) map[string]bool {
 			k := n.In[0]
 			candidates[k] = uses[k] == 1 && !public[k]
 		}
-		if n.Op == "Div" && len(n.In) == 2 && len(n.Out) == 1 && candidates[n.Out[0]] {
+		if n.Op == "Div" && len(n.In) == 2 && len(n.Out) == 1 && candidates[n.Out[0]] && divisions[n.In[0]] == 1 {
 			t := constants[n.In[1]]
 			if t != nil && t.Kind == 1 && len(t.Dims) == 0 && t.float(0) == float32(math.Sqrt2) {
 				selected[n.Out[0]] = true

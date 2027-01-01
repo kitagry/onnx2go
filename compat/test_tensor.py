@@ -219,7 +219,7 @@ func main(){
                     self.assertEqual((net / (other.lower() + ".go")).exists(), name == other)
 
     def test_erf_rounding(self):
-        for mode in ("continuous", "public", "shared", "cast", "equal", "sqrt", "denominator"):
+        for mode in ("continuous", "public", "shared", "cast", "equal", "sqrt", "denominator", "duplicate"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / "go.mod").write_text("module example.org/client\n\ngo 1.27.0\n")
@@ -238,6 +238,10 @@ func main(){
                 elif mode == "equal":
                     nodes.append(h.make_node("Equal", ["y", "x"], ["z"]))
                     outputs.append(h.make_tensor_value_info("z", 9, [4]))
+                elif mode == "duplicate":
+                    nodes.append(h.make_node("Div", ["x", "scale"], ["q2"]))
+                    nodes.append(h.make_node("Erf", ["q2"], ["z"]))
+                    outputs.append(h.make_tensor_value_info("z", 1, [4]))
                 elif mode == "sqrt":
                     nodes.append(h.make_node("Sqrt", ["y"], ["z"]))
                     outputs.append(h.make_tensor_value_info("z", 1, [4]))
@@ -255,7 +259,7 @@ func main(){
                 code = (root / "net/model.go").read_text()
                 self.assertEqual(":= divForErf(" in code, mode == "continuous")
                 self.assertEqual(":= div(" in code, mode != "continuous")
-                self.assertEqual(code.count(":= erf("), 1)
+                self.assertEqual(code.count(":= erf("), 2 if mode == "duplicate" else 1)
                 data = np.array([.03, -1.5, .3, 41], dtype="<f4")
                 session = ort.InferenceSession(model.SerializeToString(), providers=["CPUExecutionProvider"])
                 expected = session.run(None, {"x": data})
