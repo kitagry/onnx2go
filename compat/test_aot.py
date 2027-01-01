@@ -44,14 +44,20 @@ class TestAOT(unittest.TestCase):
                                         cwd=ROOT, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 code = "\n".join(p.read_text() for p in (root / "net").rglob("*.go"))
+                self.assertGreater(code.rindex("ctx.Err()"), code.rindex(":= add("))
+                self.assertGreater(code.rindex("ctx.Err()"), code.rindex(":= relu("))
                 for op in ("matMul", "add", "relu"):
                     self.assertEqual(code.count(op + "("), 2)
                 for unused in ("func mul(", "func softmax(", "onnx2go/runtime", "Step{"):
                     self.assertNotIn(unused, code)
                 (root / "main.go").write_text('''package main
-import ("context"; "example.org/client/net"; "encoding/binary"; "os")
+import ("context"; "math"; "example.org/client/net"; "encoding/binary"; "os")
 func main(){
     p,err:=net.Load("net/weights.bin"); if err!=nil{panic(err)}
+    for _,f:=range []float32{float32(math.NaN()),math.MaxFloat32}{
+        x:=net.Tensor{Shape:[]int{1,2},Data:[]float32{f,f}}
+        if _,err:=p.Run(context.Background(),net.Input{X:x});err==nil{panic("nonfinite")}
+    }
     for _,b:=range []int{1,3}{
         x:=net.Tensor{Shape:[]int{b,2},Data:[]float32{-3,1,2,-1,0,2}[:2*b]}
         y,err:=p.Run(context.Background(),net.Input{X:x})

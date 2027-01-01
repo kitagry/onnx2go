@@ -148,7 +148,7 @@ func (a *aotGenerator) generate(g *Graph) {
 	for i, n := range g.Nodes {
 		a.node(i, n)
 	}
-	c.WriteString("var out Output\n")
+	c.WriteString("if err:=ctx.Err();err!=nil{return Output{},err}\nvar out Output\n")
 	for i, v := range g.Outputs {
 		x := a.lookup(v.Name)
 		shape := a.shape(v)
@@ -182,5 +182,5 @@ func (a *aotGenerator) node(i int, n *Node) {
 	a.sources[op] = true
 	name := fmt.Sprintf("v%d", i)
 	a.define(n.Out[0], aotValue{name, shape})
-	fmt.Fprintf(&a.code, "if err:=ctx.Err();err!=nil{return Output{},err}\n%s,err:=%s(%s)\nif err!=nil{return Output{},err}\n_=%s\n", name, op, strings.Join(args, ","), name)
+	fmt.Fprintf(&a.code, "if err:=ctx.Err();err!=nil{return Output{},err}\n%s,err:=%s(%s)\nif err!=nil{return Output{},err}\nif err:=finite(%s);err!=nil{return Output{},err}\n", name, op, strings.Join(args, ","), name)
 }

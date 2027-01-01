@@ -50,6 +50,14 @@ func validate(t Tensor, dims []int, symbols map[int]int) error {
 	if size != len(t.Data) {
 		return fmt.Errorf("invalid data length")
 	}
-	return nil
+	return finite(t)
 }
 func output(t Tensor) Tensor { return Tensor{slices.Clone(t.Shape), slices.Clone(t.Data)} }
+func finite(t Tensor) error {
+	for _, f := range t.Data {
+		if math.Float32bits(f)&0x7f800000 == 0x7f800000 {
+			return fmt.Errorf("nonfinite value")
+		}
+	}
+	return nil
+}
