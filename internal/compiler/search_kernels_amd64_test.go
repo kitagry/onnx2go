@@ -3,6 +3,7 @@
 package compiler
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,7 +13,7 @@ import (
 func TestSearchProjectionDispatch(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "kernels.go")
-	if err := os.WriteFile(file, kernels(384, 32, 8, true), 0600); err != nil {
+	if err := os.WriteFile(file, kernels(384, 32, 8, true, false), 0600); err != nil {
 		t.Fatal(err)
 	}
 	test := filepath.Join(dir, "kernels_test.go")
@@ -62,5 +63,11 @@ func TestProjections(t *testing.T) {
 	cmd.Env = append(os.Environ(), "GOAMD64=v3", "GOEXPERIMENT=simd", "CGO_ENABLED=0", "GOFLAGS=")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestPartialSumProjectionDispatch(t *testing.T) {
+	if bytes.Contains(kernels(384, 32, 8, true, true), []byte("AVX512")) {
+		t.Fatal("partial sums require the original projection kernels")
 	}
 }
