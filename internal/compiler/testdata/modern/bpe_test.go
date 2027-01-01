@@ -131,3 +131,29 @@ func TestTokenizerUnicodeVersion(t *testing.T) {
 		t.Fatal(in.InputIds.Data)
 	}
 }
+
+func TestRawSpecialTokens(t *testing.T) {
+	tok := loadTokenizer(t)
+	texts := []string{"[MASK]", "[MASK][MASK]", "[MASK][MASK]", "a \t[MASK] [MASK]", "a \t[MASK] [MASK]", "[UNK][UNK]"}
+	in, err := tok.Tokenize(t.Context(), texts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []int64{
+		50281, 60, 18690, 62, 50282, 50283, 50283, 50283, 50283,
+		50281, 50284, 60, 18690, 62, 50282, 50283, 50283, 50283,
+		50281, 60, 18690, 62, 50284, 50282, 50283, 50283, 50283,
+		50281, 66, 50284, 544, 18690, 62, 50282, 50283, 50283,
+		50281, 66, 209, 186, 60, 18690, 62, 50284, 50282,
+		50281, 60, 4037, 44, 62, 50280, 50282, 50283, 50283,
+	}
+	mask := make([]int64, len(ids))
+	for i, n := range []int{5, 6, 6, 7, 9, 7} {
+		for j := range n {
+			mask[i*9+j] = 1
+		}
+	}
+	if !slices.Equal(in.InputIds.Data, ids) || !slices.Equal(in.AttentionMask.Data, mask) {
+		t.Fatal(in)
+	}
+}

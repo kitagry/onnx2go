@@ -9,6 +9,7 @@ REPO = "answerdotai/ModernBERT-base"
 BATCHES = [
     ["hello", "", "é\t世界", "[MASK][PAD]", "a\u061db", "\u0628\u08ca\u064e",
      "a\u0301\u0378\u0323", "a\u0301[MASK]\u0323", "\U000105d2\u0307"],
+    ["[MASK]", "[MASK][MASK]", "[MASK][MASK]", "a \t[MASK] [MASK]", "a \t[MASK] [MASK]", "[UNK][UNK]"],
     [" a" * 255],
     ["a" + "\u0301" * 30 + "\u0323"],
 ]
