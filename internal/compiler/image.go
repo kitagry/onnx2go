@@ -10,11 +10,17 @@ func (p *Plan) flattenImage(version int64) {
 	key := p.Inputs[0]
 	dims := p.Shapes[key]
 	check(len(p.Nodes) > 0 && !p.Optional[key] && p.Defaults[key] == nil, "expected required image input")
-	n := p.Nodes[0]
-	check(n.Domain == "" && len(n.Out) == 1 && len(n.In) > 0 && n.In[0] == key && len(n.Attr) <= 1, "expected leading Flatten or Reshape")
-	for _, next := range p.Nodes[1:] {
-		check(!slices.Contains(next.In, key), "image input must only feed the first node")
+	index := -1
+	for i, next := range p.Nodes {
+		if slices.Contains(next.In, key) {
+			check(index < 0, "expected a single image consumer")
+			index = i
+		}
 	}
+	check(index >= 0, "unused image input")
+	n := p.Nodes[index]
+	p.Nodes = slices.Delete(p.Nodes, index, index+1)
+	check(n.Domain == "" && len(n.Out) == 1 && len(n.In) > 0 && n.In[0] == key && len(n.Attr) <= 1, "expected leading Flatten or Reshape")
 	cols := 1
 	for _, d := range dims[1:] {
 		size, err := strconv.Atoi(d)
@@ -35,7 +41,7 @@ func (p *Plan) flattenImage(version int64) {
 		name := n.In[1]
 		t := p.Constants[name]
 		check(t != nil && t.Kind == 7 && slices.Equal(t.Dims, []int64{2}) && t.integer(0) > 0 && strconv.FormatInt(t.integer(0), 10) == dims[0] && t.integer(1) == int64(cols), "expected batch-preserving Reshape")
-		for _, next := range p.Nodes[1:] {
+		for _, next := range p.Nodes {
 			check(!slices.Contains(next.In, name), "shared Reshape shape")
 		}
 		delete(p.Constants, name)
@@ -45,7 +51,6 @@ func (p *Plan) flattenImage(version int64) {
 	p.ImageInput = key
 	p.Inputs[0] = n.Out[0]
 	p.Shapes[n.Out[0]] = []string{dims[0], strconv.Itoa(cols)}
-	p.Nodes = p.Nodes[1:]
 }
 
 func (p *Plan) batchNorm(n *Node, version int64, fresh func(string) string) {
@@ -73,13 +78,13 @@ func (p *Plan) batchNorm(n *Node, version int64, fresh func(string) string) {
 		check(t != nil && len(t.Dims) == 1 && (i == 0 || t.Dims[0] == params[0].Dims[0]), "expected constant channel vector %q", k)
 		params[i] = t
 	}
-	scale, bias, mean, variance := params[0], params[1], params[2], params[3]
+	scale, mean, variance := params[0], params[2], params[3]
 	mul := make([]float32, scale.Dims[0])
-	add := make([]float32, len(mul))
+	offset := make([]float32, len(mul))
 	for i := range mul {
 		check(variance.float(i) >= 0, "negative variance")
 		mul[i] = scale.float(i) / float32(math.Sqrt(float64(variance.float(i))+float64(eps)))
-		add[i] = bias.float(i) - mean.float(i)*mul[i]
+		offset[i] = -mean.float(i)
 	}
 	vector := func(data []float32) string {
 		k := fresh(n.Out[0])
@@ -88,9 +93,10 @@ func (p *Plan) batchNorm(n *Node, version int64, fresh func(string) string) {
 		p.Constants[k] = t
 		return k
 	}
-	tmp := fresh(n.Out[0])
+	centered, scaled := fresh(n.Out[0]), fresh(n.Out[0])
 	p.Nodes = append(p.Nodes,
-		&Node{Op: "Mul", In: []string{n.In[0], vector(mul)}, Out: []string{tmp}},
-		&Node{Op: "Add", In: []string{tmp, vector(add)}, Out: n.Out},
+		&Node{Op: "Add", In: []string{n.In[0], vector(offset)}, Out: []string{centered}},
+		&Node{Op: "Mul", In: []string{centered, vector(mul)}, Out: []string{scaled}},
+		&Node{Op: "Add", In: []string{scaled, n.In[2]}, Out: n.Out},
 	)
 }

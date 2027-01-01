@@ -43,7 +43,7 @@ execution and ORT. Passing rows include the maximum absolute error.
 | Multilingual E5 small | Pass, 1.16e-6 |
 | ResNet18 v1-7 | Generation failed on opset 8 |
 | Multilingual MiniLM L12 v2 | Pass, 1.43e-6 |
-| MNIST classifier MLP | Pass, 7.15e-7 |
+| MNIST classifier MLP | Pass, 9.54e-7 |
 
 The FP32 matrix path accepts Gemm with unit alpha and beta, no A
 transpose and optional transpose of a constant B. The optional bias can

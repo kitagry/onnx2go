@@ -71,3 +71,26 @@ func TestInvalidImage(t *testing.T) {
 		}
 	}
 }
+
+func TestImageTraversal(t *testing.T) {
+	m := imageModel()
+	g := m.Graph
+	g.Nodes = []*Node{node("Add", "const", "bias", "mean"), g.Nodes[0], node("Add", "y", "const", "flat")}
+	if _, err := Analyze(m); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestImageSmallBias(t *testing.T) {
+	m := imageModel()
+	for i, v := range []float32{1, 0.001, 100000, 0} {
+		m.Graph.Weights[i].Floats[0] = v
+	}
+	runGenerated(t, m, `package model
+import "testing"
+func TestBias(t *testing.T){
+ m,e:=Load("weights.bin");if e!=nil{t.Fatal(e)}
+ out,e:=m.Run(t.Context(),Input{X:Image{Shape:[]int{1,2,1,1},Data:[]float32{100000,0}}})
+ if e!=nil||out.Y.Data[0]!=0.001{t.Fatal(out,e)}
+}`)
+}
