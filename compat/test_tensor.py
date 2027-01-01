@@ -125,6 +125,9 @@ func TestLimits(t *testing.T){
  for i:=range n{v.Data[i]=float32(1-2*(i%2))*.1;w.Data[i]=1}
  y0:=layerNormalization(v,w,Tensor{[]int{n},make([]float32,n)},-1,1e-5)
  if math.Abs(float64(y0.Data[0])-.99950037)>1e-5{t.Errorf("wide variance: %v",y0.Data[0])}
+ for i:=range v.Data{v.Data[i]=1e8+float32(8*(i%2))}
+ centered:=layerNormalization(v,w,Tensor{},-1,1e-5)
+ if centered.Data[0]!=0||math.Abs(float64(centered.Data[1])-math.Sqrt2)>1e-5{t.Fatal(centered.Data[:2])}
  wide:=make([]float32,65536)
  for i:=16;i<len(wide);i++{wide[i]=-17}
  var total float64
