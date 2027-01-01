@@ -8,19 +8,28 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-func bgeHint(f *modfile.File) string {
+func (r modelRequirements) hint(f *modfile.File) string {
 	const hf = "github.com/gomlx/go-huggingface"
 	const text = "golang.org/x/text"
 	const textVersion = "v0.38.0"
+	needsText := r.localText && requiredVersion(f, text) == ""
+	directText := r.directText
 	var args []string
 	for _, dep := range []struct{ path, pkg, version string }{
 		{hf, "/tokenizers/hftokenizer", "v0.4.58"},
 		{text, "/unicode/norm", textVersion},
 	} {
 		current := requiredVersion(f, dep.path)
+		target := replacementFor(f, dep.path, current)
+		if dep.path == hf && needsText {
+			effective := target
+			if current == "" || target.Path == "" && semver.Compare(current, dep.version) < 0 {
+				effective = replacementFor(f, hf, dep.version)
+			}
+			directText = effective.Path != "" && effective.Version == ""
+		}
 		if current != "" {
-			target := replacementFor(f, dep.path, current)
-			if dep.path == hf && current == dep.version && target.Path == "" && missingTokenizerImports(f) {
+			if dep.path == hf && current == dep.version && target.Path == "" && (missingTokenizerImports(f) || needsText) {
 				args = append(args, dep.path+dep.pkg+"@"+dep.version)
 				continue
 			}
@@ -33,6 +42,9 @@ func bgeHint(f *modfile.File) string {
 				}
 				continue
 			}
+		}
+		if dep.path == text && !directText {
+			continue
 		}
 		args = append(args, dep.path+dep.pkg+"@"+dep.version)
 	}

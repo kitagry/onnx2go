@@ -17,7 +17,7 @@ onnx2go generate model.onnx --output ./internal/search
 onnx2go generate model.onnx --output ./internal/my-model --package mymodel
 ```
 
-Import `example.org/app/internal/search` as `search` or `example.org/app/internal/my-model` as `mymodel`. The last directory name sets the package name unless overridden. Use `--package` for invalid identifiers, Go keywords, `_`, `documentation` or `main`. The directory must still form a valid Go import path outside vendored dependencies. Outside a module, generation creates a standalone module named `model` except for BGE, which requires an existing module.
+Import `example.org/app/internal/search` as `search` or `example.org/app/internal/my-model` as `mymodel`. The last directory name sets the package name unless overridden. Use `--package` for invalid identifiers, Go keywords, `_`, `documentation` or `main`. The directory must still form a valid Go import path outside vendored dependencies. Outside a module, generation creates a standalone module named `model` except for BGE and ModernBERT, which require an existing module.
 
 Each package exposes `Input`, `Output` and `Run(ctx, input)` on the loaded model. Field names capitalize words separated by punctuation or underscores. Names without an exported first letter get a `Value` prefix. Collisions get numeric suffixes starting at 2 in graph order.
 
@@ -55,7 +55,7 @@ func infer(ctx context.Context) (search.Tensor, error) {
 
 ## Encoders
 
-The following encoder patterns generate SIMD packages and commands. The compiler matches data flow, attributes, parameter shapes and shape-building expressions. Except for BGE, it accepts reordered nodes and changed finite FP32 parameters. BGE requires the exact ONNX and tokenizer checksums in [models.json](compat/models.json). It requires the original input signatures, dynamic batch and sequence dimensions, layer structures, widths and tokenizer files. The rotary classifier uses opset 14 with Microsoft FastGelu 1. E5 and BGE use opset 11 and multilingual MiniLM uses opset 14. Their internal operators are only supported within these patterns.
+The following encoder patterns generate SIMD packages. The compiler matches data flow, attributes, parameter shapes and shape-building expressions. Except for BGE and ModernBERT, it accepts reordered nodes and changed finite FP32 parameters. BGE and ModernBERT require the exact ONNX and tokenizer checksums in [models.json](compat/models.json). The compiler requires the original input signatures, dynamic batch and sequence dimensions, layer structures, widths and tokenizer files. The rotary classifier uses opset 14 with Microsoft FastGelu 1. E5 and BGE use opset 11 and multilingual MiniLM and ModernBERT use opset 14. Their internal operators are only supported within these patterns.
 
 Use `Tensor[int64]{Shape: []int{batch, length}, Data: ids}` for `InputIds`, `AttentionMask` and, for search encoders, `TokenTypeIds` (0 or 1). Supply every field. `Run` returns row-major `Tensor[float32]` values with the graph output shape. The classifier returns `Logits` of shape [batch, 1]. Search encoders return `LastHiddenState` of shape [batch, length, 384], including padding positions.
 
@@ -75,6 +75,7 @@ Supply the original files from the indicated revision and export the correspondi
 | intfloat/multilingual-e5-small | `614241f622f53c4eeff9890bdc4f31cfecc418b3` | `E5_MODEL` | `E5_TOKENIZER` |
 | [sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) | `e8f8c211226b894fcb81acc59f3b34ba3efd5f42` | `MINILM_MODEL` | `MINILM_TOKENIZER` |
 | [BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) | `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a` | `BGE_MODEL` | `BGE_TOKENIZER` |
+| [answerdotai/ModernBERT-base](https://huggingface.co/answerdotai/ModernBERT-base) | `8949b909ec900327062f0ebf497f51aef5e6f0c8` | `MODERNBERT_ONNX` | `MODERNBERT_TOKENIZER` |
 
 Export absolute paths. Regenerate existing encoder packages to include the Linux arm64 NEON kernels. All encoders require Go 1.27's experimental SIMD support at build time. The target selects the kernels at compile time.
 
@@ -127,6 +128,34 @@ cp examples/search/testdata/rerank_test.go rank/ranker/
 ```
 
 ## Search
+
+### ModernBERT masked language modeling
+
+Generate into a non-vendored Go module. Generation leaves `go.mod` and `go.sum` unchanged. Review the CLI's setup hint before installing the GoMLX BPE tokenizer in the output module. ModernBERT uses x/text for long Unicode combining sequences. If a local GoMLX replacement omits x/text, install the indicated `unicode/norm` package. The generated package includes the ONNX Runtime MIT license for the MLAS routines.
+
+```sh
+mkdir app
+(cd app && go mod init example.org/app)
+./onnx2go generate "$MODERNBERT_ONNX" --output ./app/modern
+(cd app && GOWORK=off go get github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58)
+(cd app && GOWORK=off go build -mod=readonly ./modern)
+```
+
+Import `example.org/app/modern` and pass the pinned tokenizer path as `tokenizerPath`. Run from the app directory.
+
+```go
+m, err := modern.Load("modern/out/modern.bin")
+if err != nil { return err }
+tok, err := modern.TokenizerFrom(tokenizerPath)
+if err != nil { return err }
+in, err := tok.Tokenize(ctx, []string{"The capital of France is [MASK]."})
+if err != nil { return err }
+out, err := m.Run(ctx, in)
+if err != nil { return err }
+fmt.Println(out.Logits.Shape)
+```
+
+Use 1–10 UTF-8 strings per batch. The tokenizer adds `[CLS]` and `[SEP]`, right-pads shorter rows and rejects sequences over 8192 tokens including special tokens. `Run` returns FP32 logits of shape `[batch, length, 50368]` for every position including padding. Budget about 197 KiB per position for the output alone.
 
 ### BGE English retrieval
 

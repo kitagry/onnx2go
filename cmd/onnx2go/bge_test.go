@@ -10,9 +10,15 @@ import (
 )
 
 func TestBGEHints(t *testing.T) {
-	model := os.Getenv("BGE_MODEL")
+	testHints(t, "BGE_MODEL", " golang.org/x/text/unicode/norm@v0.38.0")
+}
+
+func TestModernHints(t *testing.T) { testHints(t, "MODERNBERT_ONNX", "") }
+
+func testHints(t *testing.T, env, extra string) {
+	model := os.Getenv(env)
 	if model == "" {
-		t.Skip("set BGE_MODEL")
+		t.Skip("set " + env)
 	}
 	model, err := filepath.Abs(model)
 	if err != nil {
@@ -57,8 +63,8 @@ func TestBGEHints(t *testing.T) {
 		}
 		return stderr.String()
 	}
-	const install = "go get github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58 golang.org/x/text/unicode/norm@v0.38.0"
-	if hint := generate("app/model", false); !strings.Contains(hint, install) {
+	install := "In the output module, run:\n  GOWORK=off go get github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58" + extra + "\n"
+	if hint := generate("app/model", false); hint != install {
 		t.Errorf("missing install hint: %q", hint)
 	}
 	if hint := generate("app/model", true); strings.Contains(hint, "go get") {

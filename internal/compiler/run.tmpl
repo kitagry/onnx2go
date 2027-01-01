@@ -30,7 +30,7 @@ func (m *Model) Run(ctx context.Context, in Input) (Output, error) {
  if err != nil {
   return Output{}, err
  }
- dims := []int{shape[0], {{if .Search}}shape[1], width{{else}}1{{end}}}
+ dims := []int{shape[0], {{if .Modern}}shape[1], vocabulary{{else if .Search}}shape[1], width{{else}}1{{end}}}
  return Output{ {{.Output}}: Tensor[float32]{Shape: dims, Data: data}}, nil
 }
 {{end}}
@@ -48,12 +48,12 @@ func (m *Model) execute(ctx context.Context,s *Scratch,ids,mask,types []int64,n 
 		return nil, errors.New("invalid input shape")
 	}
 	spans, total := layout(mask, n)
-	{{if .Search}}if raw {
+	{{if or .Search .Modern}}{{if .Search}}if raw { {{end}}
     for i := range spans {
      spans[i] = n
    }
    total = len(ids)
- }
+ {{if .Search}}}{{end}}
  {{end}}r := (total + 3) / 4 * 4 * width
 	buf := s.space(r)
 	x, z, y, q := buf[:r], buf[r:2*r], buf[2*r:3*r], buf[3*r:]
@@ -77,14 +77,14 @@ func (m *Model) execute(ctx context.Context,s *Scratch,ids,mask,types []int64,n 
 	m.normalize(x)
  workers:=s.parallelism(total)
 	for i := range m.layers {
-		if err := m.layers[i].apply(ctx, workers, mask, n, spans, {{if .Search}}false{{else}}i == len(m.layers)-1{{end}}, x, z, y, q); err != nil {
+		if err := m.layers[i].apply(ctx, workers, mask, n, spans, {{if or .Search .Modern}}false{{else}}i == len(m.layers)-1{{end}}, x, z, y, q); err != nil {
 			return nil, err
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-{{if .Search}}if raw{
+{{if .Modern}}return m.logits(ctx,x,z,y,total){{else if .Search}}if raw{
  out := x[:total*width]
   for _, v := range out {
    if !finite(v) {

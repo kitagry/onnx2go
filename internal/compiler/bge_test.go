@@ -9,11 +9,11 @@ import (
 	"testing"
 )
 
-func bgeModel(t *testing.T) []byte {
+func fixedModel(t *testing.T, env string) []byte {
 	t.Helper()
-	path := os.Getenv("BGE_MODEL")
+	path := os.Getenv(env)
 	if path == "" {
-		t.Skip("set BGE_MODEL")
+		t.Skip("set " + env)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -23,7 +23,7 @@ func bgeModel(t *testing.T) []byte {
 }
 
 func TestBGEIdentity(t *testing.T) {
-	raw := bgeModel(t)
+	raw := fixedModel(t, "BGE_MODEL")
 	m, err := Decode(raw)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestBGEIdentity(t *testing.T) {
 }
 
 func TestBGEModule(t *testing.T) {
-	raw := bgeModel(t)
+	raw := fixedModel(t, "BGE_MODEL")
 	t.Chdir(t.TempDir())
 	if err := Generate(raw, "standalone"); err == nil || !strings.Contains(err.Error(), "go mod init") {
 		t.Fatal(err)
@@ -80,8 +80,10 @@ func TestBGEModule(t *testing.T) {
 	}
 }
 
-func TestBGEVendor(t *testing.T) {
-	raw := bgeModel(t)
+func TestBGEVendor(t *testing.T)    { testVendor(t, fixedModel(t, "BGE_MODEL")) }
+func TestModernVendor(t *testing.T) { testVendor(t, fixedModel(t, "MODERNBERT_ONNX")) }
+
+func testVendor(t *testing.T, raw []byte) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "vendor"), 0700); err != nil {
 		t.Fatal(err)
@@ -125,7 +127,7 @@ func TestBGEVendorDestination(t *testing.T) {
 	if err := os.WriteFile(path, original, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Generate(bgeModel(t), filepath.Join(root, "vendor")); err == nil || !strings.Contains(err.Error(), "vendor") {
+	if err := Generate(fixedModel(t, "BGE_MODEL"), filepath.Join(root, "vendor")); err == nil || !strings.Contains(err.Error(), "vendor") {
 		t.Fatal("vendor output", err)
 	}
 	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
