@@ -1,11 +1,34 @@
 # Model compatibility
 
-Use Linux amd64 v3, Go 1.27 and Python 3.12. CI runs only the synthetic tests.
+Use Linux amd64 v3, Go 1.27 and Python 3.12. Pull requests and pushes to main run synthetic compatibility tests.
 
 ```sh
 python -m pip install --only-binary=:all: -r compat/requirements.txt
 python -m unittest discover -s compat
 ```
+
+## Regression checks
+
+Run **Model regression** manually in Actions or let it run Sundays at 03:17 UTC.
+Both triggers share one concurrency group. To run locally, review the licenses
+and pins in [models.json](models.json), then run:
+
+```sh
+GOEXPERIMENT=simd GOAMD64=v3 python compat/regression.py
+```
+
+The runner downloads only the required models to temporary storage.
+Pass a directory argument to reuse local files named as below.
+Each JSON line identifies the failed stage. Exit 2 indicates a download,
+file or checksum failure and takes precedence over a compatibility failure
+(exit 1). Only a complete pass exits 0.
+
+To promote a model, verify its license and all stages including CPU ORT
+with the full probe. Add its repository and license to `REQUIRED` in
+`regression.py`, update `test_required` in `test_regression.py` and rerun
+the regression checks. Unlisted models are untested by this workflow.
+
+## Full probe
 
 For a local run, review the licenses and pinned sources in [models.json](models.json).
 Use only trusted files. Download into a fresh directory outside the repository.
