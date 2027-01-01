@@ -63,6 +63,29 @@ func GeneratePackage(raw []byte, dir string, override *string) error {
 	return GeneratePackageWithHints(raw, dir, override, io.Discard)
 }
 
+type modelRequirements struct {
+	name, checksum               string
+	goMLX, directText, localText bool
+}
+
+func (p *Plan) modelRequirements() modelRequirements {
+	enc := p.Encoder
+	if enc != nil && enc.Modern {
+		return modelRequirements{name: "ModernBERT", checksum: "0f6e8bf251fbf4109d3ba351cefd30b5ea7477f47cd18c1196528dd19fa2b674", goMLX: true, localText: true}
+	}
+	if enc != nil && enc.Search && p.Constants[enc.Fields[0]].Dims[0] == 30522 {
+		return modelRequirements{name: "BGE", checksum: "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35", goMLX: true, directText: true}
+	}
+	return modelRequirements{}
+}
+
+func (r modelRequirements) verify(raw []byte) error {
+	if r.checksum != "" && fmt.Sprintf("%x", sha256.Sum256(raw)) != r.checksum {
+		return fmt.Errorf("unsupported %s model checksum", r.name)
+	}
+	return nil
+}
+
 func GeneratePackageWithHints(raw []byte, dir string, override *string, hints io.Writer) error {
 	pkg := filepath.Base(filepath.Clean(dir))
 	if override != nil {
@@ -83,23 +106,24 @@ func GeneratePackageWithHints(raw []byte, dir string, override *string, hints io
 	if err != nil {
 		return err
 	}
+	req := p.modelRequirements()
+	if err := req.verify(raw); err != nil {
+		return err
+	}
 	var hint string
-	if enc := p.Encoder; enc != nil && enc.Search && p.Constants[enc.Fields[0]].Dims[0] == 30522 {
-		if fmt.Sprintf("%x", sha256.Sum256(raw)) != "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35" {
-			return errors.New("unsupported BGE model checksum")
-		}
+	if req.goMLX {
 		if root == "" {
-			return errors.New("BGE requires a Go module: run go mod init example.org/app in the intended module root, then generate inside it")
+			return fmt.Errorf("%s requires a Go module: run go mod init example.org/app in the intended module root, then generate inside it", req.name)
 		}
 		dest, err := filepath.Abs(dir)
 		if err != nil {
 			return err
 		}
 		if dest == filepath.Join(root, "vendor") {
-			return errors.New("choose a BGE output directory outside vendor")
+			return fmt.Errorf("choose a %s output directory outside vendor", req.name)
 		}
 		if _, err := os.Stat(filepath.Join(root, "vendor")); err == nil {
-			return errors.New("move vendor outside the module, generate BGE and install dependencies, then run go mod vendor from the module root")
+			return fmt.Errorf("move vendor outside the module, generate %s and install dependencies, then run go mod vendor from the module root", req.name)
 		} else if !os.IsNotExist(err) {
 			return err
 		}
@@ -111,8 +135,10 @@ func GeneratePackageWithHints(raw []byte, dir string, override *string, hints io
 		if err != nil {
 			return err
 		}
-		hint = bgeHint(f)
-		enc.BGE = true
+		hint = req.hint(f)
+		if p.Encoder != nil && p.Encoder.Search {
+			p.Encoder.BGE = true
+		}
 	}
 	if err := generatePlan(p, dir, pkg, path, root == ""); err != nil {
 		return err

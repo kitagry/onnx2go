@@ -6,15 +6,15 @@ import "math"
 
 func finite(x float32) bool      { return math.Float32bits(x)&0x7f800000 != 0x7f800000 }
 func norm(x, scale, y []float32) { normalize(x, scale, nil, y) }
-func window(mask []int64, j int) (int, int) {
+func window(mask []int64, j int) (int, int, bool) {
 	lo, hi := max(0, j-64), min(len(mask), j+65)
 	for _, v := range mask[lo:hi] {
 		if v != 0 {
-			return lo, hi
+			return lo, hi, false
 		}
 	}
 	// An entirely masked row gives every position the same softmax weight.
-	return 0, len(mask)
+	return 0, len(mask), true
 }
 
 func attend(q, y []float32, mask []int64, last, local, scale bool) {
@@ -31,12 +31,20 @@ func attention(workers int, q, y []float32, mask []int64, last, local, scale boo
 }
 func attendHeads(q, y []float32, mask []int64, last, local, scale bool, startHead, endHead int) {
 	const block = 4 * lanes
-	var keys [maxLength / block][headWidth][block]float32
-	var values [maxLength][headWidth]float32
-	var scores [maxLength]float32
 	n := len(mask)
-
+	var keys [][headWidth][block]float32
+	var values [][headWidth]float32
+	if maxLength > 512 {
+		keys = make([][headWidth][block]float32, (n+block-1)/block)
+		values = make([][headWidth]float32, n)
+	} else {
+		var k [maxLength / block][headWidth][block]float32
+		var v [maxLength][headWidth]float32
+		keys, values = k[:], v[:]
+	}
+	var scores [maxLength]float32
 	for h := startHead * headWidth; h < endHead*headWidth; h += headWidth {
+		var uniform []float32
 		src := q[h:]
 		for j := range n {
 			copy(values[j][:], src[j*3*width+2*width:j*3*width+2*width+headWidth])
@@ -51,9 +59,21 @@ func attendHeads(q, y []float32, mask []int64, last, local, scale bool, startHea
 			row := src[j*3*width : j*3*width+headWidth]
 			lo, hi := 0, n
 			if local {
-				lo, hi = window(mask, j)
+				var empty bool
+				lo, hi, empty = window(mask, j)
+				if maxLength > 512 && empty {
+					dst := y[j*width+h:][:headWidth]
+					if uniform != nil {
+						copy(dst, uniform)
+						continue
+					}
+					uniform = dst
+				}
 			}
 			start, end := lo/lanes*lanes, (hi+lanes-1)/lanes*lanes
+			if maxLength > 512 && scale && local {
+				start = lo / 16 * 16
+			}
 			for b := start / block; b*block < end; b++ {
 				var v0, v1, v2, v3 vector
 				panel := &keys[b]
@@ -85,7 +105,21 @@ func attendHeads(q, y []float32, mask []int64, last, local, scale bool, startHea
 				peak = max(peak, scores[k])
 			}
 			softmax(scores[start:end], hi-start, peak)
-			vectorAV(values[lo:hi], scores[lo:hi], y[j*width+h:])
+			if maxLength <= 512 {
+				vectorAV(values[lo:hi], scores[lo:hi], y[j*width+h:])
+				continue
+			}
+			dst := y[j*width+h:][:headWidth]
+			endAV := min(hi, (lo/256+1)*256)
+			vectorAV(values[lo:endAV], scores[lo:endAV], dst)
+			for base := endAV; base < hi; base += 256 {
+				var tmp [headWidth]float32
+				stop := min(hi, base+256)
+				vectorAV(values[base:stop], scores[base:stop], tmp[:])
+				for i, v := range tmp {
+					dst[i] += v
+				}
+			}
 		}
 	}
 }
