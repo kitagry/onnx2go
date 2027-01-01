@@ -60,7 +60,7 @@ func TestBERTEmbeddings(t *testing.T) {
 					}
 				}()
 			}
-			if got := m.bertEmbeddings("x"); !slices.Equal(got, []string{"words", "types", "pos"}) {
+			if got := m.embeddings("x", true); !slices.Equal(got, []string{"words", "types", "pos"}) {
 				t.Fatal(got)
 			}
 		})
@@ -71,13 +71,17 @@ func TestBERTMode(t *testing.T) {
 	if _, err := analyze(example(), true); err == nil {
 		t.Fatal("accepted matrix as BERT")
 	}
-	p := &Plan{Encoder: &Encoder{BERT: true, MiniLM: true, Fields: []string{"word", "type", "pos", "scale", "bias"}}, Constants: map[string]*Tensor{}, Outputs: []string{"last_hidden_state"}}
-	for i, k := range p.Encoder.Fields {
-		rows := []int64{30522, 2, 512, 1, 1}[i]
-		p.Constants[k] = &Tensor{Kind: 1, Dims: []int64{rows, 384}, Raw: make([]byte, 4*rows*384)}
+	p := &Plan{
+		Encoder:   &Encoder{BERT: true, MiniLM: true, Fields: []string{"word", "type", "pos", "scale", "bias"}},
+		Constants: map[string]*Tensor{"word": {Kind: 1, Dims: []int64{30522, 384}}},
+		Outputs:   []string{"last_hidden_state"},
 	}
 	if p.modelRequirements() != (modelRequirements{}) {
 		t.Fatal("selected fixed model")
+	}
+	for i, k := range p.Encoder.Fields {
+		rows := []int64{19, 2, 512, 1, 1}[i]
+		p.Constants[k] = &Tensor{Kind: 1, Dims: []int64{rows, 384}, Raw: make([]byte, 4*rows*384)}
 	}
 	files := map[string][]byte{}
 	if err := encoderFiles(files, p, "model"); err != nil {
