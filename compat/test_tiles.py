@@ -61,6 +61,28 @@ func TestDynamicRows(t *testing.T){
   }
  }
 }
+func TestPackedRecovery(t *testing.T){
+ const k,n=768,96
+ w:=allocate[float32]([]int{k,n})
+ for i:=range w.Data{w.Data[i]=1}
+ pack(w)
+ for _,m:=range []int{6,7,8}{
+  x,old:=allocate[float32]([]int{m,k}),allocate[float32]([]int{m,n})
+  for i:=range old.Data{old.Data[i]=91}
+  for i:=range m{
+   row:=x.Data[i*k:][:k]
+   if i%2==0{row[255],row[256],row[257],row[512]=1e10,-1e10,1,9}else{
+    row[255],row[256],row[257]=-2e38,2e38,2e38
+   }
+  }
+  var ws workspace
+  ws.free=map[int][][]float32{m*n:{old.Data}}
+  ws.retained=m*n
+  got:=packedProduct(x,w,&ws)
+  if &old.Data[0]!=&got.Data[0]{t.Fatal("reuse")}
+  for i,v:=range got.Data{if i/n%2==0&&v!=9||i/n%2==1&&v!=2e38{t.Fatal(m,i,v)}}
+ }
+}
 func TestProducts(t *testing.T){
  raw,err:=os.ReadFile("weights.bin");if err!=nil{t.Fatal(err)}
  p,err:=Load("weights.bin");if err!=nil{t.Fatal(err)}
@@ -92,6 +114,32 @@ func TestProducts(t *testing.T){
   }
  }
 }''')
+            (root / "net/store_amd64_test.go").write_text('''//go:build goexperiment.simd && amd64.v4
+
+package net
+import("math";"testing")
+func TestOverwrite(t *testing.T){
+ const n=96
+ for _,k:=range []int{256,512,768}{
+  for _,m:=range []int{1,2,3,4,5,6,7,8,11,17}{
+   x,w:=allocate[float32]([]int{m,k}),allocate[float32]([]int{k,n})
+   for i:=range x.Data{x.Data[i]=float32(i%113-56)/16}
+   for i:=range w.Data{w.Data[i]=float32(i%83-41)/32}
+   for i:=range m{x.Data[(i+1)*k-1]=-.25}
+   for i:=range k{w.Data[i*n]=math.Float32frombits(0x80000000);w.Data[i*n+1]=0}
+   w.Data[(k-1)*n+1]=math.SmallestNonzeroFloat32
+   want:=matMul(x,w)
+   pack(w)
+   dirty:=make([]float32,m*n)
+   for i:=range dirty{dirty[i]=123}
+   tiled(x.Data,w.Data,dirty,m,k,n)
+   for i,v:=range dirty{
+    if math.Float32bits(v)!=math.Float32bits(want.Data[i]){t.Fatal(m,k,i,v,want.Data[i])}
+   }
+  }
+ }
+}
+''')
             subprocess.run(["go", "test", "."], cwd=root / "net", check=True,
                            env=dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="-buildvcs=false"))
             env = dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="-buildvcs=false",

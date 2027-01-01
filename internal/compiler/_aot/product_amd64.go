@@ -19,6 +19,14 @@ func pack(t Tensor) {
 	}
 	copy(w, z)
 }
+func storeBlock(dst []float32, partial archsimd.Float32x16, first bool) {
+	var previous archsimd.Float32x16
+	if !first {
+		previous = archsimd.LoadFloat32x16(dst)
+	}
+	partial.Add(previous).Store(dst)
+}
+
 func tiled(x, w, y []float32, m, k, n int) {
 	for col := 0; col < n; col += panelWidth {
 		for p := 0; p < k; p += 256 {
@@ -55,24 +63,15 @@ func tiled(x, w, y []float32, m, k, n int) {
 					a2_1 = w1.MulAdd(b2, a2_1)
 					a2_2 = w2.MulAdd(b2, a2_2)
 				}
-				d0_0 := y[i*n+col:]
-				a0_0.Add(archsimd.LoadFloat32x16(d0_0)).Store(d0_0)
-				d0_1 := y[i*n+col+16:]
-				a0_1.Add(archsimd.LoadFloat32x16(d0_1)).Store(d0_1)
-				d0_2 := y[i*n+col+32:]
-				a0_2.Add(archsimd.LoadFloat32x16(d0_2)).Store(d0_2)
-				d1_0 := y[(i+1)*n+col:]
-				a1_0.Add(archsimd.LoadFloat32x16(d1_0)).Store(d1_0)
-				d1_1 := y[(i+1)*n+col+16:]
-				a1_1.Add(archsimd.LoadFloat32x16(d1_1)).Store(d1_1)
-				d1_2 := y[(i+1)*n+col+32:]
-				a1_2.Add(archsimd.LoadFloat32x16(d1_2)).Store(d1_2)
-				d2_0 := y[(i+2)*n+col:]
-				a2_0.Add(archsimd.LoadFloat32x16(d2_0)).Store(d2_0)
-				d2_1 := y[(i+2)*n+col+16:]
-				a2_1.Add(archsimd.LoadFloat32x16(d2_1)).Store(d2_1)
-				d2_2 := y[(i+2)*n+col+32:]
-				a2_2.Add(archsimd.LoadFloat32x16(d2_2)).Store(d2_2)
+				storeBlock(y[i*n+col:], a0_0, p == 0)
+				storeBlock(y[i*n+col+16:], a0_1, p == 0)
+				storeBlock(y[i*n+col+32:], a0_2, p == 0)
+				storeBlock(y[(i+1)*n+col:], a1_0, p == 0)
+				storeBlock(y[(i+1)*n+col+16:], a1_1, p == 0)
+				storeBlock(y[(i+1)*n+col+32:], a1_2, p == 0)
+				storeBlock(y[(i+2)*n+col:], a2_0, p == 0)
+				storeBlock(y[(i+2)*n+col+16:], a2_1, p == 0)
+				storeBlock(y[(i+2)*n+col+32:], a2_2, p == 0)
 			}
 			for ; i < m; i++ {
 				x0 := (*[256]float32)(x[i*k+p:])
@@ -88,12 +87,9 @@ func tiled(x, w, y []float32, m, k, n int) {
 					a0_1 = w1.MulAdd(b0, a0_1)
 					a0_2 = w2.MulAdd(b0, a0_2)
 				}
-				d0_0 := y[i*n+col:]
-				a0_0.Add(archsimd.LoadFloat32x16(d0_0)).Store(d0_0)
-				d0_1 := y[i*n+col+16:]
-				a0_1.Add(archsimd.LoadFloat32x16(d0_1)).Store(d0_1)
-				d0_2 := y[i*n+col+32:]
-				a0_2.Add(archsimd.LoadFloat32x16(d0_2)).Store(d0_2)
+				storeBlock(y[i*n+col:], a0_0, p == 0)
+				storeBlock(y[i*n+col+16:], a0_1, p == 0)
+				storeBlock(y[i*n+col+32:], a0_2, p == 0)
 			}
 		}
 	}
@@ -105,7 +101,6 @@ func packedProduct(x, w Tensor, pool ...*workspace) Tensor {
 	s := append([]int{}, x.Shape...)
 	s[r-1] = n
 	y := allocate[float32](s, pool...)
-	clear(y.Data)
 	tiled(x.Data, w.Data, y.Data, len(x.Data)/k, k, n)
 	for pos, v := range y.Data {
 		if math.Float32bits(v)&0x7f800000 != 0x7f800000 {
