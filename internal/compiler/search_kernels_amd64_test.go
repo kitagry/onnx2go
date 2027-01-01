@@ -27,6 +27,16 @@ import (
 
 const headWidth = 32
 
+func TestRowTiles(t *testing.T) {
+	for rows := 1; rows <= 512; rows++ {
+		bulk := tripleRows(rows)
+		tail := rows - bulk
+		if bulk < 0 || bulk%3 != 0 || tail < 0 || tail > 4 || rows > 1 && tail%2 != 0 {
+			t.Fatalf("%d rows: %d in triples, %d remaining", rows, bulk, tail)
+		}
+	}
+}
+
 func TestProjections(t *testing.T) {
 	if exactRows() != archsimd.X86.AVX512() {
 		t.Fatal("row dispatch disagrees with projection dispatch")
@@ -49,7 +59,7 @@ func TestProjections(t *testing.T) {
 		{"wo", 1536, 384, wo, woAVX2},
 	} {
 		w := values(tc.k * tc.n)
-		for _, rows := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 16, 20, 27, 28, 32, 34, 36, 124} {
+		for _, rows := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 19, 20, 27, 28, 32, 34, 36, 124} {
 			if rows%4 != 0 && !archsimd.X86.AVX512() {
 				continue
 			}
