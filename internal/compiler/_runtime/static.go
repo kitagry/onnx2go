@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/gomlx/go-huggingface/tokenizers/api"
 	"github.com/gomlx/go-huggingface/tokenizers/hftokenizer"
@@ -46,7 +47,21 @@ func TokenizerFrom(path string) (*Tokenizer, error) {
 	return &Tokenizer{t}, nil
 }
 
-func (t *Tokenizer) Encode(text string) []int { return t.tokenizer.Encode(text) }
+// The pinned NFKC tables leave these out-of-vocabulary characters intact, unlike newer Unicode versions.
+func staticRune(r rune) rune {
+	switch {
+	case r == 0x32ff, 0xa7f1 <= r && r <= 0xa7f4, r == 0xab69,
+		0x10781 <= r && r <= 0x10785, 0x10787 <= r && r <= 0x107b0,
+		0x107b2 <= r && r <= 0x107ba, 0x1ccd6 <= r && r <= 0x1ccf9,
+		0x1e030 <= r && r <= 0x1e06d, r == 0x1f16c, 0x1fbf0 <= r && r <= 0x1fbf9:
+		return '\ue000'
+	}
+	return r
+}
+
+func (t *Tokenizer) Encode(text string) []int {
+	return t.tokenizer.Encode(strings.Map(staticRune, text))
+}
 
 type Tensor[T int64 | float32] struct {
 	Shape []int
