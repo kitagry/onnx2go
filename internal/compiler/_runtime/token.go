@@ -1,13 +1,10 @@
 package main
 
 import (
-	"crypto/sha256"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"math"
-	"os"
 	"strings"
 	"unicode/utf8"
 )
@@ -25,12 +22,9 @@ type Tokenizer struct {
 }
 
 func TokenizerFrom(path string) (*Tokenizer, error) {
-	data, e := os.ReadFile(path)
+	data, e := tokenizerData(path)
 	if e != nil {
 		return nil, e
-	}
-	if fmt.Sprintf("%x", sha256.Sum256(data)) != tokenizerHash {
-		return nil, errors.New("unsupported tokenizer")
 	}
 	var cfg struct {
 		Normalizer struct {

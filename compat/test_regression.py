@@ -37,6 +37,7 @@ class Regression(unittest.TestCase):
         pins = json.loads((HERE / "models.json").read_text())
         selected = select(pins)
         self.assertCountEqual([p["repo"] for p in selected], [
+            "BAAI/bge-small-en-v1.5",
             "Ritual-Net/iris-classification",
             "donaldsebleung/fashion-mnist-mlp",
             "hotchpotch/japanese-reranker-xsmall-v2",
@@ -44,7 +45,9 @@ class Regression(unittest.TestCase):
             "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
             "tsilva/mnist-classifier-mlp",
         ])
-        for invalid in (selected[1:], selected + selected[:1],
+        without_tokenizer = [dict(p) for p in selected]
+        next(p for p in without_tokenizer if p["repo"] == "BAAI/bge-small-en-v1.5").pop("tokenizer_sha256")
+        for invalid in (without_tokenizer, selected[1:], selected + selected[:1],
                         [dict(selected[0], revision="main"), *selected[1:]],
                         [dict(selected[0], license=""), *selected[1:]],
                         [dict(selected[0], sha256="bad"), *selected[1:]]):

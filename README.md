@@ -17,7 +17,7 @@ onnx2go generate model.onnx --output ./internal/search
 onnx2go generate model.onnx --output ./internal/my-model --package mymodel
 ```
 
-Import `example.org/app/internal/search` as `search` or `example.org/app/internal/my-model` as `mymodel`. The last directory name sets the package name unless overridden. Use `--package` for invalid identifiers, Go keywords, `_`, `documentation` or `main`. The directory must still form a valid Go import path outside vendored dependencies. Outside a module, generation creates a standalone module named `model`.
+Import `example.org/app/internal/search` as `search` or `example.org/app/internal/my-model` as `mymodel`. The last directory name sets the package name unless overridden. Use `--package` for invalid identifiers, Go keywords, `_`, `documentation` or `main`. The directory must still form a valid Go import path outside vendored dependencies. Outside a module, generation creates a standalone module named `model` except for BGE, which requires an existing module.
 
 Each package exposes `Input`, `Output` and `Run(ctx, input)` on the loaded model. Field names capitalize words separated by punctuation or underscores. Names without an exported first letter get a `Value` prefix. Collisions get numeric suffixes starting at 2 in graph order.
 
@@ -55,7 +55,7 @@ func infer(ctx context.Context) (search.Tensor, error) {
 
 ## Encoders
 
-Three additional graph patterns generate SIMD packages and commands. The compiler matches data flow, attributes, parameter shapes and shape-building expressions. It accepts reordered nodes and changed finite FP32 parameters. It requires the original input signatures, dynamic batch and sequence dimensions, layer structures, widths and tokenizer files. The rotary classifier uses opset 14 with Microsoft FastGelu 1. E5 uses opset 11 and multilingual MiniLM uses opset 14. Their internal operators are only supported within these patterns.
+The following encoder patterns generate SIMD packages and commands. The compiler matches data flow, attributes, parameter shapes and shape-building expressions. Except for BGE, it accepts reordered nodes and changed finite FP32 parameters. BGE requires the exact ONNX and tokenizer checksums in [models.json](compat/models.json). It requires the original input signatures, dynamic batch and sequence dimensions, layer structures, widths and tokenizer files. The rotary classifier uses opset 14 with Microsoft FastGelu 1. E5 and BGE use opset 11 and multilingual MiniLM uses opset 14. Their internal operators are only supported within these patterns.
 
 Use `Tensor[int64]{Shape: []int{batch, length}, Data: ids}` for `InputIds`, `AttentionMask` and, for search encoders, `TokenTypeIds` (0 or 1). Supply every field. `Run` returns row-major `Tensor[float32]` values with the graph output shape. The classifier returns `Logits` of shape [batch, 1]. Search encoders return `LastHiddenState` of shape [batch, length, 384], including padding positions.
 
@@ -74,8 +74,9 @@ Supply the original files from the indicated revision and export the correspondi
 | hotchpotch/japanese-reranker-xsmall-v2 | `de99fd2f16c7b5df1df1bcc1d9ad2c16d88ce93a` | `MODEL` | `TOKENIZER` |
 | intfloat/multilingual-e5-small | `614241f622f53c4eeff9890bdc4f31cfecc418b3` | `E5_MODEL` | `E5_TOKENIZER` |
 | [sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) | `e8f8c211226b894fcb81acc59f3b34ba3efd5f42` | `MINILM_MODEL` | `MINILM_TOKENIZER` |
+| [BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) | `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a` | `BGE_MODEL` | `BGE_TOKENIZER` |
 
-Export absolute paths. Regenerate existing encoder packages to include the Linux arm64 NEON kernels. All three encoders require Go 1.27's experimental SIMD support at build time. The target selects the kernels at compile time.
+Export absolute paths. Regenerate existing encoder packages to include the Linux arm64 NEON kernels. All encoders require Go 1.27's experimental SIMD support at build time. The target selects the kernels at compile time.
 
 ```sh
 export CGO_ENABLED=0 GOEXPERIMENT=simd
@@ -126,6 +127,28 @@ cp examples/search/testdata/rerank_test.go rank/ranker/
 ```
 
 ## Search
+
+### BGE English retrieval
+
+BGE uses [GoMLX WordPiece](https://github.com/gomlx/go-huggingface/tree/v0.4.58/tokenizers/hftokenizer) (Apache-2.0) and [x/text](https://pkg.go.dev/golang.org/x/text/unicode/norm) (BSD-3-Clause) for CJK compatibility ideographs. The generated math routines adapt [ONNX Runtime MLAS](https://github.com/microsoft/onnxruntime/tree/main/onnxruntime/core/mlas/lib) and include its [MIT license](internal/compiler/_runtime/LICENSE-onnxruntime).
+
+Use an existing, non-vendored Go 1.27 module. Generation leaves `go.mod` and `go.sum` untouched. The CLI checks requirements in the output module and prints a setup command on stderr for missing or older dependencies. It skips active replacements. Review the command before running it, as `go get` can update other requirements.
+
+```sh
+mkdir app
+(cd app && go mod init example.org/app)
+./onnx2go generate "$BGE_MODEL" --output ./app/bge
+(cd app && GOWORK=off go get github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58 golang.org/x/text/unicode/norm@v0.38.0)
+(cd app && go build -mod=readonly -buildvcs=false -o search ./bge/cmd/search)
+echo '{"Query":"capital of France?","Docs":["Cats sleep.","Paris is the capital of France."]}' |
+  app/search -tokenizer "$BGE_TOKENIZER" -weights app/bge/out/bge.bin
+```
+
+For in-process retrieval, import `example.org/app/bge` and create a pool with `NewPool(model, tokenizer, workers)` after `Load` and `TokenizerFrom`. Call `pool.Predict(ctx, Request{Query: query, Docs: docs})`. The first embedding represents the query. The example returns order `[1, 0]` with scores near `[0.2731, 0.7765]`.
+
+`Tokenizer.Tokenize` adds `Represent this sentence for searching relevant passages: ` to the query only. It returns typed inputs with at most 512 tokens per row, including CLS and SEP, right padding and zero token types. `Run` returns all hidden states. `RunTokens` and the pool L2-normalize the CLS vector for each row.
+
+### Multilingual search
 
 ```sh
 ./onnx2go generate "$E5_MODEL" --output ./search --package model

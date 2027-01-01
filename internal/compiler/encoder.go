@@ -8,9 +8,9 @@ import (
 )
 
 type Encoder struct {
-	Search, MiniLM bool
-	Fields         []string
-	Layers         []Layer
+	Search, MiniLM, BGE bool
+	Fields              []string
+	Layers              []Layer
 }
 type Layer struct {
 	Pre, Scale, Proj, In, Out []string
@@ -191,7 +191,11 @@ func (m matcher) embeddings(k string) []string {
 	m.ints(v[3], 1)
 	m.ints(v[4], 1)
 	same(m.dim(m.unsqueezeZero(v[2]), 1), "input_ids")
-	return []string{m.weight(w, 250037, 384), m.weight(t, 2, 384), m.weight(p, 512, 384)}
+	vocab := int64(250037)
+	if !m.miniLM && m.Constants[w] != nil && slices.Equal(m.Constants[w].Dims, []int64{30522, 384}) {
+		vocab = 30522
+	}
+	return []string{m.weight(w, vocab, 384), m.weight(t, 2, 384), m.weight(p, 512, 384)}
 }
 func (m matcher) unsqueezeZero(k string) string {
 	if m.miniLM {
