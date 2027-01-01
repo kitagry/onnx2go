@@ -60,6 +60,8 @@
   },
   {
     "repo": "hotchpotch/static-embedding-japanese",
+    "tokenizer_path": "0_StaticEmbedding/tokenizer.json",
+    "tokenizer_sha256": "833add01c9eb44e78ffb2d9195caace320de0fcf64d1f4d95bc541b6e30a9fc9",
     "revision": "95b3d9c80a7ccf604e2b5daee7b1b3eed6b1a9d3",
     "license": "mit",
     "path": "onnx/model.onnx",

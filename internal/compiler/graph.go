@@ -9,6 +9,7 @@ import (
 )
 
 type Plan struct {
+	StaticEmbedding     *Tensor
 	ImageInput          string
 	Inputs, Outputs     []string
 	Shapes              map[string][]string
@@ -119,6 +120,9 @@ func Analyze(m *Model) (plan *Plan, err error) {
 		sets[s.Domain] = s.Version
 	}
 	check(sets[""] >= 11 && sets[""] <= 18, "unsupported opset %d", sets[""])
+	if len(g.Outputs) == 1 && g.Outputs[0].Name == "sentence_embedding" && len(g.Nodes) > 0 && g.Nodes[len(g.Nodes)-1].Op == "Loop" {
+		return analyzeStaticEmbedding(m), nil
+	}
 	p := &Plan{Optional: map[string]bool{}, Defaults: map[string]*Tensor{}, Shapes: map[string][]string{}, Constants: map[string]*Tensor{}}
 	source := map[string]*Node{}
 	define := func(key string, n *Node) {

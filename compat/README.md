@@ -40,9 +40,9 @@ while read -r repo revision path; do
   curl -fL "https://huggingface.co/$repo/resolve/$revision/$path" \
     -o "$models/$(echo "$repo" | tr / _).onnx"
 done
-jq -r '.[] | select(.tokenizer_sha256) | [.repo,.revision] | @tsv' compat/models.json |
-while read -r repo revision; do
-  curl -fL "https://huggingface.co/$repo/resolve/$revision/tokenizer.json" \
+jq -r '.[] | select(.tokenizer_sha256) | [.repo,.revision,(.tokenizer_path // "tokenizer.json")] | @tsv' compat/models.json |
+while read -r repo revision path; do
+  curl -fL "https://huggingface.co/$repo/resolve/$revision/$path" \
     -o "$models/$(echo "$repo" | tr / _).tokenizer.json"
 done
 GOEXPERIMENT=simd GOAMD64=v3 python compat/probe.py "$models"
@@ -53,10 +53,11 @@ Set `BGE_MODEL` to the pinned ONNX path and run `go test ./internal/compiler -ru
 Each JSON line reports local availability and SHA-256 (fetch), ONNX decoding
 and opsets (parse), CLI generation, an external Go build, typed inference
 and comparison with CPU ONNX Runtime. The probe exits nonzero if any model
-fails. Later stages are marked `not run`. BGE and ModernBERT also require the pinned tokenizers above for local regression.
+fails. Later stages are marked `not run`. BGE, ModernBERT and Japanese static embeddings also require the pinned tokenizers above for local regression.
 The probe checks module files before running the documented `go get` in each temporary tokenizer module. The nine BGE batches check WordPiece inputs against Hugging Face, hidden states
 against ORT, normalized CLS embeddings, cosine scores and stable rankings.
 ModernBERT checks BPE IDs and masks against Hugging Face and every logit against ORT for a padded batch, a 257-token sequence and a long sequence of combining marks. Set `MODERNBERT_ONNX` to the pinned model path and run `go test -p 1 ./internal/compiler ./cmd/onnx2go -run TestModern` to check the graph, checksum and CLI.
+Japanese static embeddings check token IDs and masks against Hugging Face, raw vectors against ORT, normalized vectors, cosine scores and stable rankings across nine batches including empty strings, Japanese era symbols, long combining sequences and adjacent unknown tokens. Set `STATIC_MODEL` to the pinned ONNX path and run `go test ./internal/compiler -run Static` to check the graph, checksum and module hints.
 Other models use one fixed input without tokenization. All output shapes must match and each
 finite value must be within `1e-5 + 1e-4 * abs(reference)`.
 
@@ -72,7 +73,7 @@ execution and ORT. Passing rows include the maximum absolute error.
 | ModernBERT base | Pass, 0 |
 | Fashion MNIST MLP | Pass, 4.77e-6 |
 | Japanese reranker xsmall v2 | Pass, 5.96e-7 |
-| Static embedding Japanese | Generation failed on INT32 |
+| Static embedding Japanese | Pass, 0 |
 | Multilingual E5 small | Pass, 1.16e-6 |
 | ResNet18 v1-7 | Generation failed on opset 8 |
 | Multilingual MiniLM L12 v2 | Pass, 1.43e-6 |
