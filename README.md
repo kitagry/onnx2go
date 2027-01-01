@@ -131,7 +131,7 @@ cp examples/search/testdata/rerank_test.go rank/ranker/
 
 ### ModernBERT masked language modeling
 
-Generate into a non-vendored Go module. Generation leaves `go.mod` and `go.sum` unchanged. Review the CLI's setup hint before installing the GoMLX BPE tokenizer in the output module. The generated package includes the ONNX Runtime MIT license for the MLAS routines.
+Generate into a non-vendored Go module. Generation leaves `go.mod` and `go.sum` unchanged. Review the CLI's setup hint before installing the GoMLX BPE tokenizer in the output module. ModernBERT uses x/text for long Unicode combining sequences. If a local GoMLX replacement omits x/text, install the indicated `unicode/norm` package. The generated package includes the ONNX Runtime MIT license for the MLAS routines.
 
 ```sh
 mkdir app

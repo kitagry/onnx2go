@@ -131,7 +131,7 @@ func encoderFiles(files map[string][]byte, p *Plan, path string) error {
 	}
 	if enc.Modern {
 		width, binaryName = 768, "modern.bin"
-		names = append(names, "modern", "bpe", "rope")
+		names = append(names, "modern", "bpe", "nfc", "rope")
 	} else if enc.Search {
 		width, head, eps, binaryName = 384, 32, 1e-12, "e5.bin"
 		names = append(names, "search")

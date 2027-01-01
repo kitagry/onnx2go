@@ -64,14 +64,14 @@ func GeneratePackage(raw []byte, dir string, override *string) error {
 }
 
 type modelRequirements struct {
-	name, checksum    string
-	goMLX, directText bool
+	name, checksum               string
+	goMLX, directText, localText bool
 }
 
 func (p *Plan) modelRequirements() modelRequirements {
 	enc := p.Encoder
 	if enc != nil && enc.Modern {
-		return modelRequirements{name: "ModernBERT", checksum: "0f6e8bf251fbf4109d3ba351cefd30b5ea7477f47cd18c1196528dd19fa2b674", goMLX: true}
+		return modelRequirements{name: "ModernBERT", checksum: "0f6e8bf251fbf4109d3ba351cefd30b5ea7477f47cd18c1196528dd19fa2b674", goMLX: true, localText: true}
 	}
 	if enc != nil && enc.Search && p.Constants[enc.Fields[0]].Dims[0] == 30522 {
 		return modelRequirements{name: "BGE", checksum: "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35", goMLX: true, directText: true}
@@ -135,7 +135,7 @@ func GeneratePackageWithHints(raw []byte, dir string, override *string, hints io
 		if err != nil {
 			return err
 		}
-		hint = tokenizerHint(f, req.directText)
+		hint = req.hint(f)
 		if p.Encoder != nil && p.Encoder.Search {
 			p.Encoder.BGE = true
 		}

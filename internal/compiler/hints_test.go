@@ -25,7 +25,7 @@ func TestBGEHint(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		hint := tokenizerHint(f, true)
+		hint := (modelRequirements{goMLX: true, directText: true}).hint(f)
 		if tc.want == "" && hint != "" || tc.want != "" && !strings.HasSuffix(strings.TrimSpace(hint), "go get "+tc.want) {
 			t.Errorf("%s: %q", tc.directives, hint)
 		}
@@ -53,7 +53,7 @@ func TestBGETransitiveReplacement(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		hint := tokenizerHint(f, true)
+		hint := (modelRequirements{goMLX: true, directText: true}).hint(f)
 		if tc.warning {
 			if strings.Contains(hint, "go get") || !strings.Contains(hint, "replace") || !strings.Contains(hint, "golang.org/x/text v0.38.0") {
 				t.Errorf("missing warning for %s: %q", tc.rules, hint)
@@ -83,6 +83,18 @@ require (
  golang.org/x/sys v0.48.0
 )
 `
+	withoutText := strings.Replace(base+rest, " golang.org/x/text v0.38.0", "", 1)
+	f, err := modfile.Parse("go.mod", []byte(withoutText), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modern := (&Plan{Encoder: &Encoder{Modern: true}}).modelRequirements()
+	if got := modern.hint(f); got != "In the output module, run:\n  GOWORK=off go get github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58" {
+		t.Errorf("missing GoMLX package hint: %q", got)
+	}
+	if got := (modelRequirements{goMLX: true}).hint(f); got != "" {
+		t.Errorf("unexpected hint: %q", got)
+	}
 	for _, tc := range []struct {
 		mod     string
 		missing bool
@@ -97,7 +109,7 @@ require (
 		if err != nil {
 			t.Fatal(err)
 		}
-		hint := tokenizerHint(f, true)
+		hint := (modelRequirements{goMLX: true, directText: true}).hint(f)
 		if tc.missing {
 			if !strings.HasSuffix(hint, "go get github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58") {
 				t.Errorf("missing package hint: %q", hint)
@@ -124,13 +136,38 @@ func TestTokenizerHintWithoutDirectText(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := tokenizerHint(f, false)
+		got := (modelRequirements{goMLX: true}).hint(f)
 		if tc.want == "review" {
 			if strings.Contains(got, "go get") || !strings.Contains(got, "Review the output module") {
 				t.Error(got)
 			}
 		} else if got != tc.want {
 			t.Errorf("%s: got %q", tc.mod, got)
+		}
+	}
+}
+
+func TestModernLocalTokenizerHint(t *testing.T) {
+	const hf = "github.com/gomlx/go-huggingface"
+	const local = "require " + hf + " v0.4.58\nreplace " + hf + " v0.4.58 => ./local\n"
+	const text = "golang.org/x/text"
+	const norm = "In the output module, run:\n  GOWORK=off go get " + text + "/unicode/norm@v0.38.0"
+	modern := (&Plan{Encoder: &Encoder{Modern: true}}).modelRequirements()
+	for _, tc := range []struct{ mod, want string }{
+		{local, norm},
+		{local + "require " + text + " v0.38.0", ""},
+		{local + "require " + text + " v0.37.0\nreplace " + text + " v0.37.0 => ./text", ""},
+		{strings.Replace(local, "./local", hf+" v0.4.59", 1), ""},
+	} {
+		f, err := modfile.Parse("go.mod", []byte("module example.org/app\n"+tc.mod+"\n"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := modern.hint(f); got != tc.want {
+			t.Errorf("%s: got %q", tc.mod, got)
+		}
+		if got := (modelRequirements{goMLX: true}).hint(f); got != "" {
+			t.Errorf("unexpected hint: %s", got)
 		}
 	}
 }

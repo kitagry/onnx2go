@@ -6,7 +6,7 @@ from tokenizers import Tokenizer
 
 
 REPO = "answerdotai/ModernBERT-base"
-BATCHES = [["hello", "", "é\t世界", "[MASK][PAD]", "a\u061db"], [" a" * 255]]
+BATCHES = [["hello", "", "é\t世界", "[MASK][PAD]", "a\u061db"], [" a" * 255], ["a" + "\u0301" * 30 + "\u0323"]]
 
 
 def verify(data, path, tokenizer, compare, work):

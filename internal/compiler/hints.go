@@ -8,10 +8,12 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-func tokenizerHint(f *modfile.File, directText bool) string {
+func (r modelRequirements) hint(f *modfile.File) string {
 	const hf = "github.com/gomlx/go-huggingface"
 	const text = "golang.org/x/text"
 	const textVersion = "v0.38.0"
+	needsText := r.localText && requiredVersion(f, text) == ""
+	directText := r.directText
 	var args []string
 	for _, dep := range []struct{ path, pkg, version string }{
 		{hf, "/tokenizers/hftokenizer", "v0.4.58"},
@@ -20,7 +22,10 @@ func tokenizerHint(f *modfile.File, directText bool) string {
 		current := requiredVersion(f, dep.path)
 		if current != "" {
 			target := replacementFor(f, dep.path, current)
-			if dep.path == hf && current == dep.version && target.Path == "" && missingTokenizerImports(f) {
+			if dep.path == hf && needsText && target.Path != "" && target.Version == "" {
+				directText = true
+			}
+			if dep.path == hf && current == dep.version && target.Path == "" && (missingTokenizerImports(f) || needsText) {
 				args = append(args, dep.path+dep.pkg+"@"+dep.version)
 				continue
 			}

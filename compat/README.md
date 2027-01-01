@@ -56,7 +56,7 @@ and comparison with CPU ONNX Runtime. The probe exits nonzero if any model
 fails. Later stages are marked `not run`. BGE and ModernBERT also require the pinned tokenizers above for local regression.
 The probe checks module files before running the documented `go get` in each temporary tokenizer module. The nine BGE batches check WordPiece inputs against Hugging Face, hidden states
 against ORT, normalized CLS embeddings, cosine scores and stable rankings.
-ModernBERT checks BPE IDs and masks against Hugging Face and every logit against ORT for a padded batch and a 257-token sequence. Set `MODERNBERT_ONNX` to the pinned model path and run `go test -p 1 ./internal/compiler ./cmd/onnx2go -run TestModern` to check the graph, checksum and CLI.
+ModernBERT checks BPE IDs and masks against Hugging Face and every logit against ORT for a padded batch, a 257-token sequence and a long sequence of combining marks. Set `MODERNBERT_ONNX` to the pinned model path and run `go test -p 1 ./internal/compiler ./cmd/onnx2go -run TestModern` to check the graph, checksum and CLI.
 Other models use one fixed input without tokenization. All output shapes must match and each
 finite value must be within `1e-5 + 1e-4 * abs(reference)`.
 

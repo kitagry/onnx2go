@@ -42,7 +42,7 @@ func (t *Tokenizer) Tokenize(ctx context.Context, texts []string) (Input, error)
 		if !utf8.ValidString(s) {
 			return Input{}, errors.New("invalid UTF-8")
 		}
-		rows[i] = t.bpe.Encode(s)
+		rows[i] = t.bpe.Encode(normalizeLong(s))
 		n = max(n, len(rows[i])+2)
 		if n > maxLength {
 			return Input{}, errors.New("sequence too long")

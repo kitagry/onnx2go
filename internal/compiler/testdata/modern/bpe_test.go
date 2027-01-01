@@ -90,3 +90,21 @@ func TestSharedModern(t *testing.T) {
 	}
 	group.Wait()
 }
+
+func TestCombiningSequence(t *testing.T) {
+	tok := loadTokenizer(t)
+	for _, n := range []int{29, 30, 31, 60, 61} {
+		in, err := tok.Tokenize(t.Context(), []string{"a" + strings.Repeat("\u0301", n) + "\u0323"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []int64{50281, 30110}
+		for range n {
+			want = append(want, 136, 212)
+		}
+		want = append(want, 50282)
+		if !slices.Equal(in.InputIds.Data, want) {
+			t.Errorf("%d marks: %v", n, in.InputIds.Data[:3])
+		}
+	}
+}
