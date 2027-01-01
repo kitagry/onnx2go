@@ -119,6 +119,10 @@ func TestLimits(t *testing.T){
   for _,v:=range matMul(left,right).Data{if v!=0{t.Fatalf("changed block rounding: %v",v)}}
  }
  if floatCount!=8{t.Errorf("FP32 elements: %d",floatCount)}
+ copy(left.Data[255:],[]float32{-2e38,2e38,2e38})
+ ones:=Tensor{[]int{258,1},make([]float32,258)}
+ for i:=range ones.Data{ones.Data[i]=1}
+ if v:=matMul(left,ones).Data[0];v!=2e38{t.Errorf("partial overflow: %v",v)}
  const n=1<<20
  v:=Tensor{[]int{n},make([]float32,n)}
  w:=Tensor{[]int{n},make([]float32,n)}

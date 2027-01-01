@@ -26,6 +26,16 @@ func matMul(a, b Tensor) Tensor {
 				}
 				clear(partial)
 			}
+			for col, v := range out[i*n:][:n] {
+				if math.Float32bits(v)&0x7f800000 != 0x7f800000 {
+					continue
+				}
+				var sum float64
+				for j := range k {
+					sum += float64(l[i*k+j]) * float64(r[j*n+col])
+				}
+				out[i*n+col] = float32(sum)
+			}
 		}
 	}
 	return y
