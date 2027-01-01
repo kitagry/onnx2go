@@ -16,11 +16,7 @@ func matMul(a, b Tensor) Tensor {
 		out := y.Data[h*m*n:]
 		for i := range m {
 			for start := 0; start < k; start += 256 {
-				for j := start; j < min(k, start+256); j++ {
-					for col := range n {
-						partial[col] = float32(math.FMA(float64(l[i*k+j]), float64(r[j*n+col]), float64(partial[col])))
-					}
-				}
+				multiplyRow(l[i*k+start:i*k+min(k, start+256)], r[start*n:], partial)
 				for col, v := range partial {
 					out[i*n+col] += v
 				}
@@ -39,4 +35,12 @@ func matMul(a, b Tensor) Tensor {
 		}
 	}
 	return y
+}
+
+func scalarRow(a, b, p []float32) {
+	for i, x := range a {
+		for j, v := range p {
+			p[j] = float32(math.FMA(float64(x), float64(b[i*len(p)+j]), float64(v)))
+		}
+	}
 }

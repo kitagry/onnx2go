@@ -37,6 +37,30 @@ class TestTiles(unittest.TestCase):
             self.assertEqual(code.count(":= packedProduct("), 2)
             (root / "net/tiles_test.go").write_text('''package net
 import("context";"os";"encoding/binary";"math";"math/rand/v2";"slices";"testing")
+func TestDynamicRows(t *testing.T){
+ for _,n:=range []int{1,15,16,20,32,33,48,64,97,768}{
+  for _,k:=range []int{1,20,64,256}{
+   a,b,p:=make([]float32,k),make([]float32,k*n),make([]float32,n)
+   for i:=range a{a[i]=float32(i%7-3)/7}
+   for i:=range b{b[i]=float32(i%11-5)/11}
+   multiplyRow(a,b,p)
+   for j,v:=range p{
+    var ref float32
+    for i,x:=range a{ref=float32(math.FMA(float64(x),float64(b[i*n+j]),float64(ref)))}
+    if v!=ref{t.Fatal(k,n,j,v,ref)}
+   }
+  }
+  x:=allocate[float32]([]int{2,1,1,258})
+  w:=allocate[float32]([]int{3,258,n})
+  for i:=range w.Data{w.Data[i]=1}
+  copy(x.Data[255:],[]float32{1e10,-1e10,1})
+  copy(x.Data[513:],[]float32{-2e38,2e38,2e38})
+  y:=matMul(x,w)
+  for i,v:=range y.Data{
+   if i<3*n && v!=0 || i>=3*n && v!=2e38{t.Fatal(n,i,v)}
+  }
+ }
+}
 func TestProducts(t *testing.T){
  raw,err:=os.ReadFile("weights.bin");if err!=nil{t.Fatal(err)}
  p,err:=Load("weights.bin");if err!=nil{t.Fatal(err)}
