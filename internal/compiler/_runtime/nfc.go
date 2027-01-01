@@ -3,39 +3,45 @@ package main
 import (
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	unorm "golang.org/x/text/unicode/norm"
+	"golang.org/x/text/unicode/rangetable"
 )
 
-// GoMLX normalizes at stream-safe boundaries, but HF orders marks across the entire sequence.
-func normalizeLong(s string) string {
-	if len(s) < 30 || unorm.NFC.QuickSpanString(s) == len(s) {
+// The pinned HF normalizer treats characters added after Unicode 9 as normalization boundaries.
+var tokenizerRunes = rangetable.Assigned("9.0.0")
+
+func tokenizerNFC(s string) string {
+	if unorm.NFC.QuickSpanString(s) == len(s) {
 		return s
 	}
 	var out strings.Builder
-	start, copied := 0, 0
+	start := 0
 	flush := func(i int) {
-		if i-start >= 30 {
-			out.WriteString(s[copied:start])
-			out.WriteString(composeLong(s[start:i]))
-			copied = i
+		segment := s[start:i]
+		if len(segment) < 30 {
+			out.WriteString(unorm.NFC.String(segment))
+		} else {
+			out.WriteString(composeLong(segment))
 		}
 		start = i
 	}
-	for i := range s {
-		if unorm.NFC.PropertiesString(s[i:]).BoundaryBefore() {
+	for i, r := range s {
+		if !unicode.Is(tokenizerRunes, r) {
+			flush(i)
+			out.WriteRune(r)
+			start += utf8.RuneLen(r)
+		} else if unorm.NFC.PropertiesString(s[i:]).BoundaryBefore() {
 			flush(i)
 		}
 	}
 	flush(len(s))
-	if copied == 0 {
-		return s
-	}
-	out.WriteString(s[copied:])
 	return out.String()
 }
 
+// HF orders combining marks across the stream-safe boundaries used by x/text.
 func composeLong(s string) string {
 	type unit struct {
 		r   rune

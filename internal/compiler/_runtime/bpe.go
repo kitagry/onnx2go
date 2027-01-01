@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"unicode/utf8"
 
@@ -16,6 +18,15 @@ type Tokenizer struct{ bpe *hftokenizer.Tokenizer }
 
 func TokenizerFrom(path string) (*Tokenizer, error) {
 	data, err := tokenizerData(path)
+	if err != nil {
+		return nil, err
+	}
+	var cfg map[string]jsontext.Value
+	if err = json.Unmarshal(data, &cfg); err != nil {
+		return nil, err
+	}
+	delete(cfg, "normalizer")
+	data, err = json.Marshal(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +53,7 @@ func (t *Tokenizer) Tokenize(ctx context.Context, texts []string) (Input, error)
 		if !utf8.ValidString(s) {
 			return Input{}, errors.New("invalid UTF-8")
 		}
-		rows[i] = t.bpe.Encode(normalizeLong(s))
+		rows[i] = t.bpe.Encode(tokenizerNFC(s))
 		n = max(n, len(rows[i])+2)
 		if n > maxLength {
 			return Input{}, errors.New("sequence too long")

@@ -112,11 +112,22 @@ func TestCombiningSequence(t *testing.T) {
 func TestNormalizedInputAllocations(t *testing.T) {
 	for _, s := range []string{"The capital of France is [MASK].", strings.Repeat("こんにちは", 100)} {
 		if n := testing.AllocsPerRun(50, func() {
-			if normalizeLong(s) != s {
+			if tokenizerNFC(s) != s {
 				t.Fatal("changed normalized input")
 			}
 		}); n != 0 {
 			t.Errorf("%g allocs", n)
 		}
+	}
+}
+
+func TestTokenizerUnicodeVersion(t *testing.T) {
+	tok := loadTokenizer(t)
+	in, err := tok.Tokenize(t.Context(), []string{"\u0628\u08ca\u064e"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(in.InputIds.Data, []int64{50281, 13621, 156, 98, 221, 37926, 50282}) {
+		t.Fatal(in.InputIds.Data)
 	}
 }
