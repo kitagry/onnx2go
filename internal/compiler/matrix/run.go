@@ -41,6 +41,20 @@ func (s Step) Apply(a, b Tensor, buf []float32) (Tensor, error) {
 		buf = make([]float32, n)
 	}
 	y := buf[:n]
+	if s.Op == "Softmax" {
+		for start := 0; start < n; start += c {
+			row := a.Data[start : start+c]
+			peak := float64(slices.Max(row))
+			var sum float64
+			for _, x := range row {
+				sum += math.Exp(float64(x) - peak)
+			}
+			for j, x := range row {
+				y[start+j] = float32(math.Exp(float64(x)-peak) / sum)
+			}
+		}
+		return Tensor{r, c, y}, nil
+	}
 	for i := range y {
 		var v float32
 		switch s.Op {

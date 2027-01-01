@@ -35,7 +35,7 @@ execution and ORT. Passing rows include the maximum absolute error.
 | Model | Result |
 |---|---|
 | BGE small English v1.5 | Generation failed on the embedding table shape |
-| Iris classification | Generation failed on Gemm |
+| Iris classification | Pass, 1.19e-7 |
 | ModernBERT base | Generation failed on the two-input encoder opset requirements |
 | Fashion MNIST MLP | Generation failed on rank-four input |
 | Japanese reranker xsmall v2 | Pass, 5.96e-7 |
@@ -44,3 +44,10 @@ execution and ORT. Passing rows include the maximum absolute error.
 | ResNet18 v1-7 | Generation failed on opset 8 |
 | Multilingual MiniLM L12 v2 | Pass, 1.43e-6 |
 | MNIST classifier MLP | Generation failed on rank-four input |
+
+The FP32 matrix path accepts Gemm with unit alpha and beta, no A
+transpose, optional constant B transpose and an optional vector or
+single-row bias supplied as an initializer or input. Softmax operates
+on matrix rows (axis 1 or -1). The image models still require rank-four
+inputs and flattening or reshaping. BGE needs a different vocabulary,
+and the Japanese embedding graph also uses Loop.
