@@ -21,6 +21,8 @@ def check_generation(root, before, stdout, stderr):
         raise AssertionError("unexpected module changes")
     if "go get" in stdout or "go get" in stderr:
         raise AssertionError("unexpected dependency instructions")
+    if any(root.rglob("cmd/search")):
+        raise AssertionError("unexpected search command")
 
 
 def generate(cli, path, work, output, *, invalid=False):
@@ -57,10 +59,14 @@ def verify_example(cli, path, work):
                                     example).strip(), "[1 4 384]")
 
 
+def build_standalone(work):
+    command(["go", "build", "-mod=readonly", "-buildvcs=false", "./standalone/..."], work)
+
+
 def verify(cli, path, work):
     generate(cli, path, work, "standalone")
     (work / "go.mod").write_text("module example.org/probe\n\ngo 1.27.0\n")
-    command(["go", "build", "-mod=readonly", "-buildvcs=false", "./standalone"], work)
+    build_standalone(work)
     (work / "go.sum").write_bytes((HERE.parent / "go.sum").read_bytes())
     generate(cli, path, work, "model")
     (work / "main.go").write_bytes((HERE / "main.go.txt").read_bytes())
