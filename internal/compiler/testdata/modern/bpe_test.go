@@ -1,0 +1,89 @@
+package model
+
+import (
+	"context"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func loadTokenizer(t testing.TB) *Tokenizer {
+	t.Helper()
+	path := os.Getenv("MODERNBERT_TOKENIZER")
+	if path == "" {
+		t.Skip("set MODERNBERT_TOKENIZER")
+	}
+	tokenizer, err := TokenizerFrom(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tokenizer
+}
+
+func TestBPE(t *testing.T) {
+	tokenizer := loadTokenizer(t)
+	input, err := tokenizer.Tokenize(t.Context(), []string{"hello", "e\u0301", "", "[MASK][PAD]"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(input.InputIds.Data, []int64{
+		50281, 25521, 50282, 50283,
+		50281, 860, 50282, 50283,
+		50281, 50282, 50283, 50283,
+		50281, 50284, 50283, 50282,
+	}) || !slices.Equal(input.AttentionMask.Data, []int64{1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 0, 1, 1, 1, 1}) {
+		t.Fatal(input)
+	}
+	if out, err := tokenizer.Tokenize(t.Context(), []string{strings.Repeat(" a", 8190)}); err != nil || len(out.InputIds.Data) != 8192 {
+		t.Fatalf("maximum length: %v", err)
+	}
+	for _, bad := range [][]string{nil, make([]string, 11), {"\xff"}, {strings.Repeat(" a", 8191)}} {
+		if _, err := tokenizer.Tokenize(t.Context(), bad); err == nil {
+			t.Fatal("accepted invalid input")
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := tokenizer.Tokenize(ctx, []string{"hello"}); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestSharedModern(t *testing.T) {
+	tokenizer := loadTokenizer(t)
+	m, err := Load("out/modern.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := []string{"hello", "[MASK]", "こんにちは世界！", ""}
+	run := func(s string) []float32 {
+		in, err := tokenizer.Tokenize(t.Context(), []string{s})
+		if err != nil {
+			t.Error(err)
+			return nil
+		}
+		out, err := m.Run(t.Context(), in)
+		if err != nil {
+			t.Error(err)
+			return nil
+		}
+		return out.Logits.Data
+	}
+	expected := make([][]float32, len(texts))
+	for i, s := range texts {
+		expected[i] = run(s)
+	}
+	var group sync.WaitGroup
+	for i := range 8 {
+		group.Go(func() {
+			j := i % len(texts)
+			if !slices.Equal(run(texts[j]), expected[j]) {
+				t.Errorf("worker %d", i)
+			}
+		})
+	}
+	group.Wait()
+}

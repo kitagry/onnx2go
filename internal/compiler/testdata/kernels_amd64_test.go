@@ -16,8 +16,8 @@ func TestProjectionDispatch(t *testing.T) {
 	}{
 		{"qkv", width, 3 * width, qkv, qkvAVX2, nil},
 		{"proj", width, width, proj, projAVX2, nil},
-		{"wi", width, 8 * width, wi, wiAVX2, wiAVX512},
-		{"wo", 4 * width, width, wo, woAVX2, woAVX512},
+		{"wi", width, expansion * width, wi, wiAVX2, wiAVX512},
+		{"wo", expansion * width / 2, width, wo, woAVX2, woAVX512},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			values := func(n int) []float32 {

@@ -63,12 +63,17 @@ func vectorAV(values [][headWidth]float32,scores,dst []float32){`, target, lanes
 	}
 	projection("qkv", width, 3*width, false)
 	projection("proj", width, width, !search)
-	expansion := 4
-	if !search {
-		expansion = 8
+	intermediate := 4 * width
+	if width == 768 {
+		intermediate = 1152
+		projection("decoder", width, 50368, false)
 	}
-	projection("wi", width, expansion*width, false)
-	projection("wo", 4*width, width, !search)
+	input := intermediate
+	if !search {
+		input *= 2
+	}
+	projection("wi", width, input, false)
+	projection("wo", intermediate, width, !search)
 	if !search {
 		e.tiled("dense", width, width, lanes, false, max(1, lanes/8))
 	}
