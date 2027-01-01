@@ -110,6 +110,25 @@ class TestTensor(unittest.TestCase):
                             "--aot", "--output", root / "net"], cwd=ROOT, check=True)
             (root / "net/limits_test.go").write_text('''package net
 import ("math";"testing")
+func TestTransposeRuns(t *testing.T){
+ x:=allocate[int64]([]int{2,3,4,5})
+ for i:=range x.Data{x.Data[i]=int64(i)}
+ for _,c:=range []struct{p []int64; n int}{
+  {[]int64{0,2,1,3},5},{[]int64{0,1,3,2},1},{[]int64{0,1,2,3},120},
+  {[]int64{1,0,2,3},20},{[]int64{2,0,1,3},5},{[]int64{3,0,1,2},1},
+ }{
+  y:=transpose(x,c.p)
+  if got:=size(x.Shape[transposeAxes(c.p):]);got!=c.n{t.Fatal(got,c)}
+  for i,v:=range y.Data{
+   index,q:=0,i
+   for j:=len(c.p)-1;j>=0;j--{
+    index+=q%y.Shape[j]*size(x.Shape[c.p[j]+1:])
+    q/=y.Shape[j]
+   }
+   if v!=int64(index){t.Fatal(c,i,v,index)}
+  }
+ }
+}
 func TestBroadcastRuns(t *testing.T){
  for _,c:=range []struct{a,b []int;n int}{
   {[]int{2,1,4,5},[]int{3,4,5},20},
