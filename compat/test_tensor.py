@@ -110,6 +110,26 @@ class TestTensor(unittest.TestCase):
                             "--aot", "--output", root / "net"], cwd=ROOT, check=True)
             (root / "net/limits_test.go").write_text('''package net
 import ("math";"testing")
+func TestBroadcastRuns(t *testing.T){
+ for _,c:=range []struct{a,b []int;n int}{
+  {[]int{2,1,4,5},[]int{3,4,5},20},
+  {[]int{2,3,4},[]int{3,1},1},
+  {[]int{2,3,4},[]int{4},4},
+  {[]int{2,3,4},[]int{1,2,3,4},24},
+  {nil,[]int{2,3,4},1},
+ }{
+  if got:=commonRun(c.a,c.b);got!=c.n{t.Fatal(got,c)}
+  x,y:=allocate[float32](c.a),allocate[float32](c.b)
+  for i:=range x.Data{x.Data[i]=float32(i+1)}
+  for i:=range y.Data{y.Data[i]=float32(i+2)}
+  for _,z:=range []Tensor{sub(x,y),neg(sub(y,x))}{
+   for i,v:=range z.Data{
+    want:=x.Data[offset(i,z.Shape,c.a)]-y.Data[offset(i,z.Shape,c.b)]
+    if v!=want{t.Fatal(c,i,v,want)}
+   }
+  }
+ }
+}
 func TestLimits(t *testing.T){
  left:=Tensor{[]int{1,258},make([]float32,258)}
  copy(left.Data[255:],[]float32{1e10,-1e10,1})
