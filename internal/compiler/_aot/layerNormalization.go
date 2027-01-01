@@ -24,9 +24,9 @@ func layerNormalization(x, scale, bias Tensor, dim int64, epsilon float32, pool 
 			sum += float64(v)
 		}
 		mean := float32(sum / float64(n))
-		var squares [8]float32
-		for j, v := range row {
-			d := float64(v - mean)
+		squares, start := squaredDeviations(row, mean)
+		for j := start; j < n; j++ {
+			d := float64(row[j] - mean)
 			squares[j%8] = float32(math.FMA(d, d, float64(squares[j%8])))
 		}
 		for step := 4; step > 0; step /= 2 {
@@ -52,8 +52,12 @@ func layerNormalization(x, scale, bias Tensor, dim int64, epsilon float32, pool 
 			continue
 		}
 		inv := 1 / float32(math.Sqrt(float64(variance)))
-		for j, v := range row {
-			y.Data[i+j] = (v - mean) * inv * param(scale, i+j)
+		start = 0
+		if len(scale.Shape) == 1 && len(scale.Data) == n && (bias.Data == nil || len(bias.Shape) == 1 && len(bias.Data) == n) {
+			start = normalizeBlocks(row, scale.Data, bias.Data, y.Data[i:i+n], mean, inv)
+		}
+		for j := start; j < n; j++ {
+			y.Data[i+j] = (row[j] - mean) * inv * param(scale, i+j)
 			if bias.Data != nil {
 				y.Data[i+j] += param(bias, i+j)
 			}
