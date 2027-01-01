@@ -67,6 +67,12 @@ func (a *aotGenerator) node(i int, n *Node) {
 	}
 	check(n.Op != "", "empty operator")
 	op := strings.ToLower(n.Op[:1]) + n.Op[1:]
+	lastAxis := func() string {
+		d := integer("axis", -1)
+		shape = inputs[0].shape
+		check(shape == nil || len(shape) > 0 && (d == -1 || d == int64(len(shape)-1)), "expected last axis at node %d", i)
+		return fmt.Sprint(d)
+	}
 	fn := op
 	switch n.Op {
 	case "Constant":
@@ -180,7 +186,7 @@ func (a *aotGenerator) node(i int, n *Node) {
 		arity(1)
 	case "Softmax":
 		types(1)
-		args = append(args, fmt.Sprint(integer("axis", -1)))
+		args = append(args, lastAxis())
 	case "LayerNormalization":
 		check(integer("stash_type", 1) == 1, "unsupported LayerNormalization stash_type")
 		a.sources["broadcast"] = true
@@ -190,7 +196,7 @@ func (a *aotGenerator) node(i int, n *Node) {
 		} else {
 			types(1, 1, 1)
 		}
-		args = append(args, fmt.Sprint(integer("axis", -1)))
+		args = append(args, lastAxis())
 		eps := float32(1e-5)
 		if attrs["epsilon"] != nil {
 			eps = attr("epsilon", 1).F
