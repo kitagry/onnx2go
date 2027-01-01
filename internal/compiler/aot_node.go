@@ -83,6 +83,9 @@ func (a *aotGenerator) node(i int, n *Node) {
 		return
 	case "MatMul":
 		types(1, 1)
+		if a.packed[n.In[1]] {
+			fn = "packedProduct"
+		}
 		l, r := inputs[0].shape, inputs[1].shape
 		if l != nil && r != nil {
 			check(len(l) >= 2 && len(r) >= 2 && (l[len(l)-1] <= 0 || r[len(r)-2] <= 0 || l[len(l)-1] == r[len(r)-2]), "MatMul shape mismatch at node %d", i)

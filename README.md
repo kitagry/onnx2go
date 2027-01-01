@@ -37,6 +37,8 @@ The supported subset includes arithmetic and comparisons with broadcasting, MatM
 
 MatMul sums FP32 products in blocks of 256. Cancellation can lose small terms. For example, the dot product of 255 zeros followed by `[1e10, -1e10, 1]` with 258 ones returned 0 in both Go and ONNX Runtime 1.32.0 on the tested amd64 CPU. The exact sum is 1. Other kernels can round differently.
 
+On amd64 CPUs supporting the v4 baseline, build the generated package with `CGO_ENABLED=0 GOEXPERIMENT=simd GOAMD64=v4` to accelerate MatMul with eligible constant right operands. Other builds retain the scalar path.
+
 ## Matrix graphs
 
 For default-domain opsets 11–18, the generated package supports FP32 matrices, MatMul, Add, Mul, Relu, initializers and tensor-valued Constant nodes. Add and Mul accept equal shapes or a matching row bias (vector or one row). Outputs and ordinary matrix inputs have rank two. Dimensions must be positive integers or named symbols. Shared symbols must match across inputs. MatMul requires matching inner dimensions at compile time. Other broadcasts, anonymous dimensions, unused nodes, sparse tensors and external data are unsupported.
