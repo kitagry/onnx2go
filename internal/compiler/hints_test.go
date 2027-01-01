@@ -31,3 +31,35 @@ func TestBGEHint(t *testing.T) {
 		}
 	}
 }
+
+func TestBGETransitiveReplacement(t *testing.T) {
+	const old = "require golang.org/x/text v0.37.0\n"
+	const pinned = "replace golang.org/x/text v0.37.0 => ./local\n"
+	const next = "replace golang.org/x/text v0.38.0 => "
+	const wildcard = "replace golang.org/x/text => ./local\n"
+	for _, tc := range []struct {
+		rules   string
+		warning bool
+	}{
+		{pinned, true},
+		{pinned + next + "./other", true},
+		{pinned + next + "./local", false},
+		{pinned + wildcard, false},
+		{wildcard, false},
+		{wildcard + next + "./other", true},
+		{"replace golang.org/x/text v0.36.0 => ./unused", false},
+	} {
+		f, err := modfile.Parse("go.mod", []byte("module example.org/app\n\ngo 1.27.0\n"+old+tc.rules+"\n"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hint := bgeHint(f)
+		if tc.warning {
+			if strings.Contains(hint, "go get") || !strings.Contains(hint, "replace") || !strings.Contains(hint, "golang.org/x/text v0.38.0") {
+				t.Errorf("missing warning for %s: %q", tc.rules, hint)
+			}
+		} else if !strings.Contains(hint, "go get github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58") {
+			t.Errorf("unexpected hint for %s: %q", tc.rules, hint)
+		}
+	}
+}

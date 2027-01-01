@@ -4,18 +4,32 @@ import (
 	"strings"
 
 	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
 	"golang.org/x/mod/semver"
 )
 
 func bgeHint(f *modfile.File) string {
+	const hf = "github.com/gomlx/go-huggingface"
+	const text = "golang.org/x/text"
+	const textVersion = "v0.38.0"
 	var args []string
 	for _, dep := range []struct{ path, pkg, version string }{
-		{"github.com/gomlx/go-huggingface", "/tokenizers/hftokenizer", "v0.4.58"},
-		{"golang.org/x/text", "/unicode/norm", "v0.38.0"},
+		{hf, "/tokenizers/hftokenizer", "v0.4.58"},
+		{text, "/unicode/norm", textVersion},
 	} {
-		if needsRequirement(f, dep.path, dep.version) {
-			args = append(args, dep.path+dep.pkg+"@"+dep.version)
+		current := requiredVersion(f, dep.path)
+		if current != "" {
+			if semver.Compare(current, dep.version) >= 0 {
+				continue
+			}
+			if target := replacementFor(f, dep.path, current); target.Path != "" {
+				if dep.path == text && len(args) != 0 && target != replacementFor(f, text, textVersion) {
+					return "GoMLX v0.4.58 requires golang.org/x/text v0.38.0. Review the output module's replace directives and keep the same replacement for that version before installing GoMLX."
+				}
+				continue
+			}
 		}
+		args = append(args, dep.path+dep.pkg+"@"+dep.version)
 	}
 	if len(args) == 0 {
 		return ""
@@ -23,17 +37,27 @@ func bgeHint(f *modfile.File) string {
 	return "In the output module, run:\n  GOWORK=off go get " + strings.Join(args, " ")
 }
 
-func needsRequirement(f *modfile.File, path, version string) bool {
+func requiredVersion(f *modfile.File, path string) string {
 	for _, r := range f.Require {
-		if r.Mod.Path != path {
+		if r.Mod.Path == path {
+			return r.Mod.Version
+		}
+	}
+	return ""
+}
+
+func replacementFor(f *modfile.File, path, version string) module.Version {
+	var general module.Version
+	for _, rep := range f.Replace {
+		if rep.Old.Path != path {
 			continue
 		}
-		for _, rep := range f.Replace {
-			if rep.Old.Path == path && (rep.Old.Version == "" || rep.Old.Version == r.Mod.Version) {
-				return false
-			}
+		switch rep.Old.Version {
+		case version:
+			return rep.New
+		case "":
+			general = rep.New
 		}
-		return semver.Compare(r.Mod.Version, version) < 0
 	}
-	return true
+	return general
 }
