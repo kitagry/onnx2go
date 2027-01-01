@@ -252,3 +252,29 @@ func main(){
                         np.testing.assert_array_equal(actual, ref)
                     raw = raw[ref.nbytes:]
                 self.assertFalse(raw)
+
+    def test_dynamic_broadcast_contraction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            x, y = [h.make_tensor_value_info(name, 1, ["B", name]) for name in ("x", "y")]
+            z = h.make_tensor_value_info("z", 1, ["B", 1])
+            w = h.make_tensor("w", 1, [4, 1], [1, 2, 3, 4])
+            nodes = [h.make_node("Add", ["x", "y"], ["a"]),
+                     h.make_node("MatMul", ["a", "w"], ["z"])]
+            model = h.make_model(h.make_graph(nodes, "test", [x, y], [z], [w]),
+                                 opset_imports=[h.make_opsetid("", 18)], ir_version=9)
+            onnx.save(model, root / "test.onnx")
+            subprocess.run(["go", "run", "./cmd/onnx2go", "generate", root / "test.onnx",
+                            "--aot", "--output", root / "net"], cwd=ROOT, check=True)
+            (root / "net/dynamic_test.go").write_text('''package net
+import ("context";"testing")
+func TestDynamic(t *testing.T){
+ p,err:=Load("weights.bin");if err!=nil{t.Fatal(err)}
+ in:=Input{X:Tensor{[]int{1,1},[]float32{1}},Y:Tensor{[]int{1,4},[]float32{1,1,1,1}}}
+ out,err:=p.Run(context.Background(),in)
+ if err!=nil||out.Z.Data[0]!=20{t.Fatal(out,err)}
+ in.Y=in.X
+ if _,err:=p.Run(context.Background(),in);err==nil{t.Fatal("accepted incompatible contraction")}
+}''')
+            subprocess.run(["go", "test", "."], cwd=root / "net", check=True,
+                           env=dict(os.environ, GOWORK="off", GOFLAGS="-buildvcs=false"))

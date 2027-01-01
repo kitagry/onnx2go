@@ -10,12 +10,18 @@ func transpose[T scalar](x tensor[T], perm []int64) tensor[T] {
 	require(len(perm) == len(x.Shape), "Transpose rank")
 	s := make([]int, len(perm))
 	strides := make([]int, len(s))
+	source := make([]int, len(s))
+	stride := 1
+	for j := len(s) - 1; j >= 0; j-- {
+		source[j] = stride
+		stride *= x.Shape[j]
+	}
 	seen := make([]bool, len(s))
 	for i, d := range perm {
 		require(d >= 0 && d < int64(len(s)) && !seen[d], "Transpose permutation")
 		seen[d] = true
 		s[i] = x.Shape[d]
-		strides[i] = size(x.Shape[d+1:])
+		strides[i] = source[d]
 	}
 	y := allocate[T](s)
 	for i := range y.Data {
