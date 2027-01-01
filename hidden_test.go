@@ -1,4 +1,4 @@
-//go:build integration && (e5 || minilm) && goexperiment.simd && amd64.v3
+//go:build integration && (e5 || minilm) && goexperiment.simd && (amd64.v3 || arm64)
 
 package model
 
