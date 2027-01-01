@@ -207,7 +207,7 @@ CGO_ENABLED=1 GOEXPERIMENT=simd GOAMD64=v3 GOWORK=off OMP_NUM_THREADS=1 OPENBLAS
   taskset -c 0-7 python3 bench/cpu.py
 ```
 
-The script builds temporary test modules with `onnxruntime_go` v1.38.1. Both paths use the same Go tokenizer and FP32 graphs. Core starts at token IDs. Full adds tokenization. Both stop at logits or masked mean, L2-normalized embeddings. ORT includes cgo, tensor wrapping, output copying and Go pooling for search. Go reuses scratch per client. Scores and sorting are outside the timers. Each pair must match IDs, masks and order exactly and pass the [numerical checks](#verification).
+The script builds a temporary test module with `onnxruntime_go` v1.38.1. Both paths use the same Go tokenizer and FP32 graphs. Core starts at token IDs. Full adds tokenization. Both stop at logits or masked mean, L2-normalized embeddings. ORT includes cgo, tensor wrapping, output copying and Go pooling for search. Go reuses scratch per client. Scores and sorting are outside the timers. Each pair must match IDs, masks and order exactly and pass the [numerical checks](#verification).
 
 One or eight closed-loop clients share one model, with one CPU per client in the affinity set and matching GOMAXPROCS. Each request uses one compute thread. ORT enables all graph optimizations with intra/inter-op threads set to one. Each fresh process checks one result, warms up three times per client and times 104 requests. Four rounds alternate engine order. Each JSON line lists runs and column medians in this order — nearest-rank p50 and p95 (ms), requests/s including output checks, percent within 100 ms, process peak RSS (MiB) and initialization (ms including tokenizer). Generation is timed separately in seconds.
 

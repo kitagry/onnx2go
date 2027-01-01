@@ -1,7 +1,12 @@
 import math
+import os
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
-from cpu import check, summarize, engines
+import cpu
+from cpu import check, engines, summarize
 
 
 class Comparison(unittest.TestCase):
@@ -41,3 +46,17 @@ class Comparison(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 check("rank", bad, bad)
+
+    def test_nested_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp) / "go.mod"
+            parent.write_text("module example.org/parent\n\ngo 1.27.0\n")
+            work = parent.parent / "work"
+            work.mkdir()
+            cpu.init_module(work)
+            mod = subprocess.check_output(
+                ["go", "env", "GOMOD"], cwd=work, env=dict(os.environ, GOWORK="off"), text=True
+            )
+            self.assertEqual(Path(mod.strip()), work / "go.mod")
+            self.assertIn("onnxruntime_go", (work / "go.mod").read_text())
+            self.assertNotIn("onnxruntime_go", parent.read_text())

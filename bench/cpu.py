@@ -1,13 +1,12 @@
 import json
 import math
 import os
-from pathlib import Path
-from statistics import median
 import subprocess
 import sys
 import tempfile
 import time
-
+from pathlib import Path
+from statistics import median
 
 ROOT = Path(__file__).resolve().parent
 MODELS = {"rank": ("", "model"), "e5": ("E5_", "e5"), "minilm": ("MINILM_", "minilm")}
@@ -51,6 +50,12 @@ def check(name, go, ort):
                 raise ValueError((key, a, b))
 
 
+def init_module(work):
+    (work / "go.mod").write_text(
+        "module example.org/bench\n\ngo 1.27.0\n\nrequire github.com/yalue/onnxruntime_go v1.38.1\n"
+    )
+
+
 def run(name, work, cpus):
     prefix, weights = MODELS[name]
     graph = os.environ[prefix + "MODEL"]
@@ -70,8 +75,7 @@ def run(name, work, cpus):
     return must(unit(meanPool(data, spans, mask, n)))"""
     )
     (folder / "worker_test.go").write_text(source.replace("POOL_OUTPUT", pool))
-    subprocess.run(["go", "get", "github.com/yalue/onnxruntime_go@v1.38.1"], cwd=folder, check=True)
-    subprocess.run(["go", "test", "-c", "-o", "worker", "."], cwd=folder, check=True)
+    subprocess.run(["go", "test", "-buildvcs=false", "-c", "-o", "worker", "."], cwd=folder, check=True)
     for clients in (1, 8):
         for mode in ("core", "full"):
             rows = {"go": [], "ort": []}
@@ -121,7 +125,10 @@ if __name__ == "__main__":
     if len(cpus) != 8:
         sys.exit("select eight logical CPUs with taskset")
     with tempfile.TemporaryDirectory() as tmp:
+        os.environ["GOWORK"] = "off"
         work = Path(tmp)
+        init_module(work)
+        subprocess.run(["go", "mod", "download", "github.com/yalue/onnxruntime_go"], cwd=work, check=True)
         subprocess.run(["go", "build", "-o", work / "gen", "./cmd/onnx2go"], cwd=ROOT.parent, check=True)
         for name in sys.argv[1:] or MODELS:
             run(name, work, cpus)
