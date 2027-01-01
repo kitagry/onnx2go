@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -29,7 +30,24 @@ def graph(branch):
                         opset_imports=[h.make_opsetid("", 18)], ir_version=9)
 
 
+def declaration_count(code, name):
+    pattern = rf"^[ \t]*func[ \t]+{re.escape(name)}[ \t]*[\[(]"
+    return len(re.findall(pattern, code, re.MULTILINE))
+
+
 class TestAOT(unittest.TestCase):
+    def test_declaration_count(self):
+        for line, count in (
+            ("func mul(x, y int) int { return x * y }", 1),
+            ("func mul[T ~int](x, y T) T { return x * y }", 1),
+            ("func multiplyRow() {}", 0),
+            ("func mul_amd64[T any]() {}", 0),
+            ("func mul2() {}", 0),
+            ("// func mul() {}", 0),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(declaration_count(line, "mul"), count)
+
     def test_connections(self):
         for branch in (False, True):
             with self.subTest(branch=branch), tempfile.TemporaryDirectory() as tmp:
@@ -47,9 +65,11 @@ class TestAOT(unittest.TestCase):
                 self.assertGreater(code.rindex("ctx.Err()"), code.rindex(":= add("))
                 self.assertGreater(code.rindex("ctx.Err()"), code.rindex(":= relu("))
                 for op in ("matMul", "add", "relu"):
-                    self.assertEqual(code.count("func " + op), 1)
+                    self.assertEqual(declaration_count(code, op), 1)
                     self.assertEqual(code.count(":= " + op + "("), 1)
-                for unused in ("func mul", "func softmax(", "onnx2go/runtime", "Step{"):
+                for op in ("mul", "softmax"):
+                    self.assertEqual(declaration_count(code, op), 0)
+                for unused in ("onnx2go/runtime", "Step{"):
                     self.assertNotIn(unused, code)
                 (root / "main.go").write_text('''package main
 import ("context"; "math"; "example.org/client/net"; "encoding/binary"; "os")
@@ -126,9 +146,9 @@ func main(){
             subprocess.run(["go", "run", "./cmd/onnx2go", "generate", root / "test.onnx",
                             "--output", root / "net", "--aot"], cwd=ROOT, check=True)
             code = "\n".join(p.read_text() for p in (root / "net").rglob("*.go"))
-            self.assertIn("func relu(", code)
-            self.assertNotIn("func matMul(", code)
-            self.assertNotIn("func add", code)
+            self.assertEqual(declaration_count(code, "relu"), 1)
+            self.assertEqual(declaration_count(code, "matMul"), 0)
+            self.assertEqual(declaration_count(code, "add"), 0)
             subprocess.run(["go", "build", "."], cwd=root / "net", check=True,
                            env=dict(os.environ, GOWORK="off", GOPROXY="off", GOFLAGS="-buildvcs=false"))
 
