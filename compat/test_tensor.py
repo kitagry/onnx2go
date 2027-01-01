@@ -110,6 +110,41 @@ class TestTensor(unittest.TestCase):
                             "--aot", "--output", root / "net"], cwd=ROOT, check=True)
             for op in ("add", "mul", "erf", "finite", "layerNormalization"):
                 self.assertTrue((root / "net" / (op + "_amd64.go")).is_file(), op)
+            (root / "net/broadcast_amd64_test.go").write_text('''//go:build goexperiment.simd && amd64.v4
+
+package net
+import ("slices";"testing")
+func TestBroadcastBlocks(t *testing.T){
+ for _,n:=range []int{17,16,31,32,129}{
+  for _,shape:=range [][2][]int{
+   {{2,1,n},{1,2,n}},{{2,2,n},{n}},{{1,n},{2,2,n}},{{2,1,2,n},{1,2,2,n}},
+  }{
+   x,y:=allocate[float32](shape[0]),allocate[float32](shape[1])
+   for i:=range x.Data{x.Data[i]=float32(i+1)}
+   for i:=range y.Data{y.Data[i]=float32(3-i)}
+   for _,product:=range []bool{false,true}{
+    op:=flatSum[float32]
+    fn:=func(a,b float32)float32{return a+b}
+    if product{op=flatProduct[float32];fn=func(a,b float32)float32{return a*b}}
+    want:=binaryOp(x,y,fn)
+    var ws workspace
+    data:=make([]float32,len(want.Data))
+    for i:=range data{data[i]=91}
+    ws.free=map[int][][]float32{len(data):{data}}
+    ws.retained=len(data)
+    got,ok:=op(x,y,&ws)
+    if !ok||!slices.Equal(got.Shape,want.Shape)||!slices.Equal(got.Data,want.Data){t.Fatal(n,shape,product)}
+    if len(data)>=minBufferSize && &got.Data[0]!=&data[0]{t.Fatal("reuse")}
+   }
+  }
+ }
+ x,y:=allocate[int64]([]int{2,1,17}),allocate[int64]([]int{1,2,17})
+ if _,ok:=flatSum(x,y);ok{t.Fatal("integer sum")}
+ if _,ok:=flatProduct(x,y);ok{t.Fatal("integer product")}
+ defer func(){if _,ok:=recover().(invalid);!ok{t.Fatal("invalid broadcast")}}()
+ mul(allocate[float32]([]int{2,17}),allocate[float32]([]int{3,17}))
+}
+''')
             (root / "net/limits_test.go").write_text('''package net
 import ("math";"testing")
 func TestFlatMath(t *testing.T){
@@ -371,9 +406,49 @@ func main(){
                 got = np.frombuffer(result, "<f4").reshape(x.shape)
                 self.assertTrue(np.isfinite(got).all() and np.isfinite(ref).all())
                 np.testing.assert_allclose(got, ref, rtol=1e-5, atol=1e-6)
-                for op in ("add", "mul", "erf", "flat", "layerNormalization", "divForErf"):
+                for op in ("add", "mul", "erf", "flat", "layerNormalization", "divForErf", "softmax"):
                     for suffix in ("_amd64.go", "_default.go"):
-                        self.assertEqual((net / (op + suffix)).exists(), op == "erf" and name == "Erf")
+                        self.assertEqual((net / (op + suffix)).exists(), op == name.lower())
+                self.assertEqual((net / "exponential.go").exists(), name in ("Erf", "Softmax"))
+                if name == "Softmax":
+                    (net / "softmax_test.go").write_text('''package net
+import ("math";"testing";"slices")
+func TestSoftmaxRows(t *testing.T){
+ for _,n:=range []int{1,15,16,17,20,31,32,33,255,256,257,258,4097,65536}{
+  x:=allocate[float32]([]int{3,n})
+  for i:=range n{
+   x.Data[i]=float32(i%47-23)/17
+   x.Data[n+i]=-float32(i%121)
+   x.Data[2*n+i]=-math.MaxFloat32
+  }
+  x.Data[2*n]=math.MaxFloat32
+  if n>=16{
+   copy(x.Data[n+1:],[]float32{-87,math.Nextafter32(-87,0),math.Nextafter32(-87,-88),-87.1,-89,-100,-103})
+  }
+  y:=softmax(x,-1)
+  for i:=0;i<len(x.Data);i+=n{
+   row:=x.Data[i:i+n]
+   peak:=slices.Max(row)
+   var sums [16]float32
+   var wide float64
+   ref:=make([]float32,n)
+   for j,v:=range row{
+    ref[j]=exponential(v-peak,[4]float32{0x1.694p-10,0x1.125edcp-7,0x1.555b5ap-5,0x1.555450p-3})
+    sums[j%16]+=ref[j]
+    wide+=float64(ref[j])
+   }
+   for j:=range 8{sums[j]+=sums[j+8]}
+   for stride:=1;stride<8;stride*=2{
+    for j:=0;j<8;j+=2*stride{sums[j]+=sums[j+stride]}
+   }
+   total:=sums[0]
+   if n>256{total=float32(wide)}
+   for j,v:=range ref{if y.Data[i+j]!=v*(1/total){t.Fatal(n,i,j,y.Data[i+j],v*(1/total))}}
+  }
+ }
+}
+''')
+                    self.check_kernels(root)
                 license_file = net / "LICENSE-onnxruntime"
                 if name in ("Erf", "Softmax"):
                     self.assertEqual(license_file.read_bytes(),

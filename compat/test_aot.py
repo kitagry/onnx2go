@@ -67,7 +67,7 @@ class TestAOT(unittest.TestCase):
                 for op in ("matMul", "add", "relu"):
                     self.assertEqual(declaration_count(code, op), 1)
                     self.assertEqual(code.count(":= " + op + "("), 1)
-                for op in ("mul", "softmax"):
+                for op in ("mul", "flatProduct", "softmax"):
                     self.assertEqual(declaration_count(code, op), 0)
                 for unused in ("onnx2go/runtime", "Step{"):
                     self.assertNotIn(unused, code)
