@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -8,6 +9,31 @@ import numpy as np
 import onnx
 
 from probe import HERE, build, command, reference, tensor
+
+
+def module_files(root):
+    return {path: path.read_bytes() for name in ("go.mod", "go.sum")
+            for path in root.rglob(name)}
+
+
+def check_generation(root, before, stdout, stderr):
+    if module_files(root) != before:
+        raise AssertionError("unexpected module changes")
+    if "go get" in stdout or "go get" in stderr:
+        raise AssertionError("unexpected dependency instructions")
+
+
+def generate(cli, path, work, output, *, invalid=False):
+    before = module_files(work)
+    result = subprocess.run([cli, "generate", path, "--bert", "--output", output],
+                            cwd=work, capture_output=True, text=True,
+                            env=dict(os.environ, PATH="", GOWORK="off", GOPROXY="off", CGO_ENABLED="0"))
+    check_generation(work, before, result.stdout, result.stderr)
+    if invalid:
+        if result.returncode != 1 or "expected" not in result.stderr or (work / output).exists():
+            raise AssertionError(f"expected graph rejection, got {result.stderr}")
+    else:
+        result.check_returncode()
 
 
 def rejected(args, work, reason, data=None):
@@ -24,21 +50,21 @@ def verify_example(cli, path, work):
     example = work / "example"
     example.mkdir()
     command(["go", "mod", "init", "example.org/app"], example)
-    command([cli, "generate", path, "--bert", "--output", "./encoder"], example)
+    generate(cli, path, example, "./encoder")
     source = (HERE / "bert.md").read_text().split("```go\n")[1].split("```")[0]
     (example / "main.go").write_text(source)
-    np.testing.assert_equal(command(["go", "run", "."], example).strip(), "[1 4 384]")
+    np.testing.assert_equal(command(["go", "run", "-mod=readonly", "-buildvcs=false", "."],
+                                    example).strip(), "[1 4 384]")
 
 
 def verify(cli, path, work):
-    module = work / "go.mod"
-    original = "module example.org/probe\n\ngo 1.27.0\n"
-    module.write_text(original)
-    command([cli, "generate", path, "--bert", "--output", "model"], work)
-    if module.read_text() != original or (work / "go.sum").exists():
-        raise AssertionError("unexpected module changes")
+    generate(cli, path, work, "standalone")
+    (work / "go.mod").write_text("module example.org/probe\n\ngo 1.27.0\n")
+    command(["go", "build", "-mod=readonly", "-buildvcs=false", "./standalone"], work)
+    (work / "go.sum").write_bytes((HERE.parent / "go.sum").read_bytes())
+    generate(cli, path, work, "model")
     (work / "main.go").write_bytes((HERE / "main.go.txt").read_bytes())
-    command(["go", "build", "-buildvcs=false", "-o", "infer", "."], work)
+    command(["go", "build", "-mod=readonly", "-buildvcs=false", "-o", "infer", "."], work)
     weights, = (work / "model").rglob("*.bin")
     runner = ["./infer", weights]
     for batch, length in [(1, 1), (2, 7), (1, 65), (1, 512)]:
@@ -66,7 +92,7 @@ def verify(cli, path, work):
         else:
             node.input[0], node.input[1] = node.input[1], node.input[0]
         onnx.save(model, altered)
-        rejected([cli, "generate", altered, "--bert", "--output", "bad"], work, "expected")
+        generate(cli, altered, work, "bad", invalid=True)
         node.ParseFromString(original)
 
     word, = (n.input[0] for n in model.graph.node
@@ -91,6 +117,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         cli = build(Path(directory))
+        os.environ["GOPROXY"] = "off"
         for path in args.models:
             with tempfile.TemporaryDirectory() as work:
                 try:

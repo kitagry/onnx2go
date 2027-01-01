@@ -3,6 +3,9 @@
 Use `--bert` for a trusted FP32 ONNX export matching the supported MiniLM
 encoder graph. This opt-in path generates a typed Go package with separate
 weights. The default generator keeps its model and tokenizer checks.
+The ID-only package uses the Go standard library. Generation leaves
+`go.mod` and `go.sum` untouched and creates neither file. In a new
+application, initialize the module yourself before building.
 
 The supported default-domain opset 14 graph takes dynamic INT64 matrices
 `input_ids`, `attention_mask`, `token_type_ids` in that order. It uses
@@ -22,7 +25,7 @@ on Linux amd64 v3:
 
 ```sh
 work=$(mktemp -d)
-go build -o "$work/onnx2go" ./cmd/onnx2go
+go build -buildvcs=false -o "$work/onnx2go" ./cmd/onnx2go
 cd "$work"
 go mod init example.org/app
 ./onnx2go generate "$MODEL" --bert --output ./encoder
@@ -36,8 +39,9 @@ row-major tensors of identical shape (batch 1–11, length 1–512).
 Use masks of 1 for real tokens and 0 for padding, and segment IDs of 0
 or 1. No tokenizer, text search or pooling is bundled.
 
-Save as `main.go` and run `go run .` from the module root. This synthetic
-example assumes at least four vocabulary entries and the output name
+Save as `main.go` and run `go run -mod=readonly -buildvcs=false .` from
+the module root. This example assumes at least four vocabulary entries
+and the output name
 `last_hidden_state`. Other output names follow the standard Go field rules.
 
 ```go
@@ -80,8 +84,10 @@ Use `onnx/model.onnx` from each sentence-transformers revision below.
 | [multi-qa-MiniLM-L6-cos-v1](https://huggingface.co/sentence-transformers/multi-qa-MiniLM-L6-cos-v1/tree/b207367332321f8e44f96e224ef15bc607f4dbf0/onnx) | `b207367332321f8e44f96e224ef15bc607f4dbf0` |
 
 From the repository root, run the following with the two local paths.
-The probe generates a separate module for each checkpoint and checks
-every output against CPU ONNX Runtime at absolute tolerance 1e-5 and
+The probe tests generation before module initialization, with only
+`go.mod`, and with both module files. It builds offline in a separate
+module for each checkpoint and checks every output against CPU ONNX
+Runtime at absolute tolerance 1e-5 and
 relative tolerance 1e-4. It runs the example above and checks rejection of
 altered operators, attention axes, transposes, swapped subtraction inputs,
 invalid IDs, masks, segment values and a corrupted temporary weight file.
