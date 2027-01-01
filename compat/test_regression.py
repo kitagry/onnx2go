@@ -38,9 +38,11 @@ class Regression(unittest.TestCase):
         selected = select(pins)
         self.assertCountEqual([p["repo"] for p in selected], [
             "Ritual-Net/iris-classification",
+            "donaldsebleung/fashion-mnist-mlp",
             "hotchpotch/japanese-reranker-xsmall-v2",
             "intfloat/multilingual-e5-small",
             "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+            "tsilva/mnist-classifier-mlp",
         ])
         for invalid in (selected[1:], selected + selected[:1],
                         [dict(selected[0], revision="main"), *selected[1:]],

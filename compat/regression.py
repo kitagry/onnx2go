@@ -9,9 +9,11 @@ from probe import HERE, STAGES, build, probe
 
 REQUIRED = {
     "Ritual-Net/iris-classification": "bsd-3-clause",
+    "donaldsebleung/fashion-mnist-mlp": "apache-2.0",
     "hotchpotch/japanese-reranker-xsmall-v2": "mit",
     "intfloat/multilingual-e5-small": "mit",
     "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2": "apache-2.0",
+    "tsilva/mnist-classifier-mlp": "mit",
 }
 
 
