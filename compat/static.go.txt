@@ -1,0 +1,38 @@
+package main
+
+import (
+	"context"
+	"encoding/json/v2"
+	"os"
+
+	"example.org/probe/model"
+)
+
+func must(e error) {
+	if e != nil {
+		panic(e)
+	}
+}
+
+func main() {
+	tok, err := model.TokenizerFrom(os.Args[2])
+	must(err)
+	m, err := model.Load(os.Args[1])
+	must(err)
+	var batches [][]string
+	must(json.UnmarshalRead(os.Stdin, &batches))
+	var results []any
+	for _, texts := range batches {
+		in, err := tok.Batch(texts)
+		must(err)
+		out, err := m.Run(context.Background(), in)
+		must(err)
+		var res model.Response
+		if len(texts) > 1 {
+			res, err = m.Search(context.Background(), tok, model.Request{Query: texts[0], Docs: texts[1:]})
+			must(err)
+		}
+		results = append(results, []any{in, out.SentenceEmbedding, res})
+	}
+	must(json.MarshalWrite(os.Stdout, results))
+}

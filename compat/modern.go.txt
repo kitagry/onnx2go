@@ -1,0 +1,40 @@
+package main
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json/v2"
+	"os"
+	"strconv"
+
+	"example.org/probe/model"
+)
+
+func check(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func main() {
+	m, err := model.Load(os.Args[1])
+	check(err)
+	tok, err := model.TokenizerFrom(os.Args[2])
+	check(err)
+	var batches [][]string
+	check(json.UnmarshalRead(os.Stdin, &batches))
+	ctx := context.Background()
+	for i, batch := range batches {
+		in, err := tok.Tokenize(ctx, batch)
+		check(err)
+		out, err := m.Run(ctx, in)
+		check(err)
+		f, err := os.Create("logits" + strconv.Itoa(i))
+		check(err)
+		check(binary.Write(f, binary.LittleEndian, out.Logits.Data))
+		check(f.Close())
+		check(json.MarshalWrite(os.Stdout, []any{in, out.Logits.Shape}))
+		_, err = os.Stdout.WriteString("\n")
+		check(err)
+	}
+}

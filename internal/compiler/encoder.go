@@ -8,9 +8,9 @@ import (
 )
 
 type Encoder struct {
-	Search, MiniLM bool
-	Fields         []string
-	Layers         []Layer
+	Search, MiniLM, BGE, Modern bool
+	Fields                      []string
+	Layers                      []Layer
 }
 type Layer struct {
 	Pre, Scale, Proj, In, Out []string
@@ -131,6 +131,9 @@ func matchEncoder(p *Plan, src map[string]*Node, g *Graph, sets map[string]int64
 		}
 		check(v.Type.Tensor.Kind == 7 && slices.Equal(p.Shapes[v.Name], dims), "invalid encoder shape %q", v.Name)
 	}
+	if !search && len(sets) == 1 && sets[""] == 14 {
+		return m.modern(dims)
+	}
 	check(m.miniLM || search && sets[""] == 11 || !search && sets[""] == 14 && sets["com.microsoft"] == 1, "unsupported encoder opset")
 	count := 0
 	for _, n := range p.Nodes {
@@ -191,7 +194,11 @@ func (m matcher) embeddings(k string) []string {
 	m.ints(v[3], 1)
 	m.ints(v[4], 1)
 	same(m.dim(m.unsqueezeZero(v[2]), 1), "input_ids")
-	return []string{m.weight(w, 250037, 384), m.weight(t, 2, 384), m.weight(p, 512, 384)}
+	vocab := int64(250037)
+	if !m.miniLM && m.Constants[w] != nil && slices.Equal(m.Constants[w].Dims, []int64{30522, 384}) {
+		vocab = 30522
+	}
+	return []string{m.weight(w, vocab, 384), m.weight(t, 2, 384), m.weight(p, 512, 384)}
 }
 func (m matcher) unsqueezeZero(k string) string {
 	if m.miniLM {
@@ -217,20 +224,25 @@ func (m matcher) reshape(k, source string, dims ...int64) string {
 	}
 	return x
 }
+func (m matcher) gelu(k string) string {
+	product, half := m.two(k, "Mul")
+	m.scalar(half, .5)
+	x, sum := m.two(product, "Mul")
+	erf, one := m.two(sum, "Add")
+	m.scalar(one, 1)
+	y, root := m.two(m.one(erf, "Erf"), "Div")
+	same(x, y)
+	m.scalar(root, math.Sqrt2)
+	return x
+}
+
 func (m matcher) absolute(k string, l *Layer) string {
 	end, scale := m.norm(k)
 	l.Scale = scale
 	reduced, skip := m.two(end, "Add")
 	act, wo := m.linear(reduced, 1536, 384)
 	l.Out = wo
-	product, half := m.two(act, "Mul")
-	m.scalar(half, .5)
-	expanded, sum := m.two(product, "Mul")
-	erf, one := m.two(sum, "Add")
-	m.scalar(one, 1)
-	x, root := m.two(m.one(erf, "Erf"), "Div")
-	same(x, expanded)
-	m.scalar(root, math.Sqrt2)
+	expanded := m.gelu(act)
 	hidden, wi := m.linear(expanded, 384, 1536)
 	same(hidden, skip)
 	l.In = wi

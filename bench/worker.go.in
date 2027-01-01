@@ -1,0 +1,139 @@
+package model
+
+import (
+	"context"
+	"encoding/json/v2"
+	"os"
+	"runtime"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	ort "github.com/yalue/onnxruntime_go"
+)
+
+func must[T any](x T, err error) T {
+	check(err)
+	return x
+}
+
+func check(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func session() *ort.DynamicAdvancedSession {
+	ort.SetSharedLibraryPath(os.Getenv("ORT_LIB"))
+	check(ort.InitializeEnvironment())
+	opt := must(ort.NewSessionOptions())
+	defer opt.Destroy()
+	check(opt.SetIntraOpNumThreads(1))
+	check(opt.SetInterOpNumThreads(1))
+	check(opt.SetGraphOptimizationLevel(ort.GraphOptimizationLevelEnableAll))
+	names := []string{"input_ids", "attention_mask"}
+	output := "logits"
+	if os.Getenv("KIND") != "rank" {
+		names = append(names, "token_type_ids")
+		output = "last_hidden_state"
+	}
+	return must(ort.NewDynamicAdvancedSession(os.Getenv("GRAPH"), names, []string{output}, opt))
+}
+
+func infer(s *ort.DynamicAdvancedSession, ids, mask []int64, n int, types []int64) []float32 {
+	batch := len(ids) / n
+	shape := ort.NewShape(int64(batch), int64(n))
+	inputs := []ort.Value{}
+	for _, v := range [][]int64{ids, mask, types} {
+		if v != nil {
+			tensor := must(ort.NewTensor(shape, v))
+			defer tensor.Destroy()
+			inputs = append(inputs, tensor)
+		}
+	}
+	outputs := make([]ort.Value, 1)
+	check(s.Run(inputs, outputs))
+	defer outputs[0].Destroy()
+	data := outputs[0].(*ort.Tensor[float32]).GetData()
+	POOL_OUTPUT
+}
+
+func TestMain(_ *testing.M) {
+	ctx := context.Background()
+	clients := runtime.GOMAXPROCS(0)
+	req := Request{Query: "雨の日の持ち物", Docs: []string{"折りたたみ傘を持つ", "晴れたら公園で遊ぶ"}}
+	full := os.Getenv("MODE") == "full"
+	start := time.Now()
+	tok := must(TokenizerFrom(os.Getenv("TOK")))
+	var m *Model
+	var s *ort.DynamicAdvancedSession
+	if os.Getenv("ENGINE") == "go" {
+		m = must(Load(os.Getenv("WEIGHTS")))
+	} else {
+		s = session()
+		defer ort.DestroyEnvironment()
+		defer s.Destroy()
+	}
+	initMS := float64(time.Since(start)) / 1e6
+	ids, mask, n := tok.batch(ctx, req)
+	var types []int64
+	if os.Getenv("KIND") != "rank" {
+		types = make([]int64, len(ids))
+	}
+	run := func(scratch *Scratch) []float32 {
+		x, y, k := ids, mask, n
+		if full {
+			x, y, k = tok.batch(ctx, req)
+		}
+		if m != nil {
+			return must(m.RunTokens(ctx, scratch, x, y, k))
+		}
+		return infer(s, x, y, k, types)
+	}
+	scratches := make([]Scratch, clients)
+	for i := range scratches {
+		scratches[i].slots = clients
+	}
+	values := run(&scratches[0])
+	result := finish(values)
+	var ready, done sync.WaitGroup
+	ready.Add(clients)
+	gate := make(chan struct{})
+	ms := make([]float64, 104)
+	var next atomic.Int64
+	for i := range clients {
+		done.Go(func() {
+			scratch := &scratches[i]
+			for range 3 {
+				if !slices.Equal(run(scratch), values) {
+					panic("warmup mismatch")
+				}
+			}
+			ready.Done()
+			<-gate
+			for {
+				j := next.Add(1) - 1
+				if j >= int64(len(ms)) {
+					return
+				}
+				begin := time.Now()
+				v := run(scratch)
+				ms[j] = float64(time.Since(begin)) / 1e6
+				if !slices.Equal(v, values) {
+					panic("output mismatch")
+				}
+			}
+		})
+	}
+	ready.Wait()
+	start = time.Now()
+	close(gate)
+	done.Wait()
+	elapsed := time.Since(start)
+	var usage syscall.Rusage
+	check(syscall.Getrusage(syscall.RUSAGE_SELF, &usage))
+	check(json.MarshalWrite(os.Stdout, map[string]any{"ids": ids, "mask": mask, "n": n, "values": values, "scores": result.Scores, "order": result.Order, "ms": ms, "seconds": elapsed.Seconds(), "rss": usage.Maxrss / 1024, "init_ms": initMS}))
+}

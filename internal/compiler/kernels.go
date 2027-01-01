@@ -5,10 +5,13 @@ import (
 	"strings"
 )
 
-type emitter struct{ strings.Builder }
+type emitter struct {
+	strings.Builder
+	partialSums bool
+}
 
 func (e *emitter) line(format string, args ...any) { fmt.Fprintf(e, format+"\n", args...) }
-func kernels(width, head, lanes int, search bool) []byte {
+func kernels(width, head, lanes int, search, partialSums bool) []byte {
 	target, round := "amd64.v4", "RoundScaled(0)"
 	bits := fmt.Sprintf("AsFloat32x%d()", lanes)
 	switch lanes {
@@ -18,7 +21,7 @@ func kernels(width, head, lanes int, search bool) []byte {
 	case 8:
 		target, round = "amd64.v3 && !amd64.v4", "Round()"
 	}
-	var e emitter
+	e := emitter{partialSums: partialSums}
 	e.line(`//go:build goexperiment.simd && %s
 
 package main
@@ -43,7 +46,7 @@ func vectorAV(values [][headWidth]float32,scores,dst []float32){`, target, lanes
 	}
 	e.line("}")
 	projection := func(name string, k, n int, residual bool) {
-		if lanes == 8 && !search {
+		if lanes == 8 && (!search || width == 384 && !partialSums) {
 			e.line(`func %[1]s(x,w,r,y []float32) {
  if archsimd.X86.AVX512() {
   %[1]sAVX512(x,w,r,y)
@@ -52,7 +55,7 @@ func vectorAV(values [][headWidth]float32,scores,dst []float32){`, target, lanes
  }
  }`, name)
 			e.tiled(name+"AVX2", k, n, 8, residual, 1)
-			if name == "wi" || name == "wo" {
+			if search || name == "wi" || name == "wo" {
 				e.pairedPanels(name+"AVX512", k, n, residual)
 			} else {
 				e.tiled(name+"AVX512", k, n, 16, residual, 1)
@@ -63,12 +66,17 @@ func vectorAV(values [][headWidth]float32,scores,dst []float32){`, target, lanes
 	}
 	projection("qkv", width, 3*width, false)
 	projection("proj", width, width, !search)
-	expansion := 4
-	if !search {
-		expansion = 8
+	intermediate := 4 * width
+	if width == 768 {
+		intermediate = 1152
+		projection("decoder", width, 50368, false)
 	}
-	projection("wi", width, expansion*width, false)
-	projection("wo", 4*width, width, !search)
+	input := intermediate
+	if !search {
+		input *= 2
+	}
+	projection("wi", width, input, false)
+	projection("wo", intermediate, width, !search)
 	if !search {
 		e.tiled("dense", width, width, lanes, false, max(1, lanes/8))
 	}
@@ -105,7 +113,17 @@ func (e *emitter) tileRows(k, n, lanes int, residual bool, unroll, rows, blocks 
 			e.line("var c%d_%d archsimd.Float32x%d", a, b, lanes)
 		}
 	}
-	e.line("for p:=0;p<%d;p+=%d{", k, unroll)
+	if e.partialSums {
+		e.line("for start:=0;start<%d;start+=256{", k)
+		for a := range rows {
+			for b := range blocks {
+				e.line("prev%d_%d:=c%d_%d;c%d_%d=archsimd.Float32x%d{}", a, b, a, b, a, b, lanes)
+			}
+		}
+		e.line("for p:=start;p<min(start+256,%d);p+=%d{", k, unroll)
+	} else {
+		e.line("for p:=0;p<%d;p+=%d{", k, unroll)
+	}
 	for u := range unroll {
 		e.line("{")
 		for b := range blocks {
@@ -122,6 +140,14 @@ func (e *emitter) tileRows(k, n, lanes int, residual bool, unroll, rows, blocks 
 		e.line("}")
 	}
 	e.line("}")
+	if e.partialSums {
+		for a := range rows {
+			for b := range blocks {
+				e.line("c%d_%d=prev%d_%d.Add(c%d_%d)", a, b, a, b, a, b)
+			}
+		}
+		e.line("}")
+	}
 	for a := range rows {
 		for b := range blocks {
 			index := fmt.Sprintf("(i+%d)*%d+j+%d", a, n, b*lanes)

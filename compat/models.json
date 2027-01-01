@@ -4,6 +4,7 @@
     "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
     "license": "mit",
     "path": "onnx/model.onnx",
+    "tokenizer_sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
     "sha256": "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35",
     "opsets": {
       "": 11
@@ -24,6 +25,7 @@
     "revision": "8949b909ec900327062f0ebf497f51aef5e6f0c8",
     "license": "apache-2.0",
     "path": "onnx/model.onnx",
+    "tokenizer_sha256": "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1",
     "sha256": "0f6e8bf251fbf4109d3ba351cefd30b5ea7477f47cd18c1196528dd19fa2b674",
     "opsets": {
       "": 14
@@ -58,6 +60,8 @@
   },
   {
     "repo": "hotchpotch/static-embedding-japanese",
+    "tokenizer_path": "0_StaticEmbedding/tokenizer.json",
+    "tokenizer_sha256": "833add01c9eb44e78ffb2d9195caace320de0fcf64d1f4d95bc541b6e30a9fc9",
     "revision": "95b3d9c80a7ccf604e2b5daee7b1b3eed6b1a9d3",
     "license": "mit",
     "path": "onnx/model.onnx",

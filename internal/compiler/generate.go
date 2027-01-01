@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"go/format"
 	"go/token"
+	"io"
 	"maps"
 	"math"
 	"os"
@@ -20,45 +21,75 @@ import (
 	"golang.org/x/mod/module"
 )
 
-//go:embed _runtime/*.go matrix/run.go
+//go:embed _runtime/*.go _runtime/LICENSE-onnxruntime matrix/run.go
 var sources embed.FS
 
 func Generate(raw []byte, dir string) error {
 	return GeneratePackage(raw, dir, nil)
 }
 
-func importPath(dir string) (string, bool, error) {
+func importPath(dir string) (string, string, error) {
 	dest, err := filepath.Abs(dir)
 	if err != nil {
-		return "", false, err
+		return "", "", err
 	}
 	for parent := filepath.Dir(dest); ; parent = filepath.Dir(parent) {
 		data, err := os.ReadFile(filepath.Join(parent, "go.mod"))
 		if err == nil {
 			rel, err := filepath.Rel(parent, dest)
 			if err != nil {
-				return "", false, err
+				return "", "", err
 			}
 			rel = filepath.ToSlash(rel)
 			if strings.Contains("/"+rel, "/vendor/") {
-				return "", false, fmt.Errorf("cannot import %q: choose an output outside vendor", rel)
+				return "", "", fmt.Errorf("cannot import %q: choose an output outside vendor", rel)
 			}
 			path := modfile.ModulePath(data) + "/" + rel
 			if err := module.CheckImportPath(path); err != nil {
-				return "", false, err
+				return "", "", err
 			}
-			return path, false, nil
+			return path, parent, nil
 		}
 		if !os.IsNotExist(err) {
-			return "", false, err
+			return "", "", err
 		}
 		if filepath.Dir(parent) == parent {
-			return "model", true, nil
+			return "model", "", nil
 		}
 	}
 }
 
 func GeneratePackage(raw []byte, dir string, override *string) error {
+	return GeneratePackageWithHints(raw, dir, override, io.Discard)
+}
+
+type modelRequirements struct {
+	name, checksum               string
+	goMLX, directText, localText bool
+}
+
+func (p *Plan) modelRequirements() modelRequirements {
+	if p.StaticEmbedding != nil {
+		return modelRequirements{name: "StaticEmbedding", checksum: "5885cfbc1978437bf77e3e24f85376dd0c9c283ec8cd49f862d816341cc53604", goMLX: true, localText: true}
+	}
+	enc := p.Encoder
+	if enc != nil && enc.Modern {
+		return modelRequirements{name: "ModernBERT", checksum: "0f6e8bf251fbf4109d3ba351cefd30b5ea7477f47cd18c1196528dd19fa2b674", goMLX: true, localText: true}
+	}
+	if enc != nil && enc.Search && p.Constants[enc.Fields[0]].Dims[0] == 30522 {
+		return modelRequirements{name: "BGE", checksum: "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35", goMLX: true, directText: true}
+	}
+	return modelRequirements{}
+}
+
+func (r modelRequirements) verify(raw []byte) error {
+	if r.checksum != "" && fmt.Sprintf("%x", sha256.Sum256(raw)) != r.checksum {
+		return fmt.Errorf("unsupported %s model checksum", r.name)
+	}
+	return nil
+}
+
+func GeneratePackageWithHints(raw []byte, dir string, override *string, hints io.Writer) error {
 	pkg := filepath.Base(filepath.Clean(dir))
 	if override != nil {
 		pkg = *override
@@ -66,7 +97,7 @@ func GeneratePackage(raw []byte, dir string, override *string) error {
 	if !token.IsIdentifier(pkg) || pkg == "_" || pkg == "main" || pkg == "documentation" {
 		return fmt.Errorf("invalid library package %q: use --package with a valid Go package name", pkg)
 	}
-	path, standalone, err := importPath(dir)
+	path, root, err := importPath(dir)
 	if err != nil {
 		return err
 	}
@@ -78,7 +109,47 @@ func GeneratePackage(raw []byte, dir string, override *string) error {
 	if err != nil {
 		return err
 	}
-	return generatePlan(p, dir, pkg, path, standalone)
+	req := p.modelRequirements()
+	if err := req.verify(raw); err != nil {
+		return err
+	}
+	var hint string
+	if req.goMLX {
+		if root == "" {
+			return fmt.Errorf("%s requires a Go module: run go mod init example.org/app in the intended module root, then generate inside it", req.name)
+		}
+		dest, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+		if dest == filepath.Join(root, "vendor") {
+			return fmt.Errorf("choose a %s output directory outside vendor", req.name)
+		}
+		if _, err := os.Stat(filepath.Join(root, "vendor")); err == nil {
+			return fmt.Errorf("move vendor outside the module, generate %s and install dependencies, then run go mod vendor from the module root", req.name)
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		data, err := os.ReadFile(filepath.Join(root, "go.mod"))
+		if err != nil {
+			return err
+		}
+		f, err := modfile.Parse("go.mod", data, nil)
+		if err != nil {
+			return err
+		}
+		hint = req.hint(f)
+		if p.Encoder != nil && p.Encoder.Search {
+			p.Encoder.BGE = true
+		}
+	}
+	if err := generatePlan(p, dir, pkg, path, root == ""); err != nil {
+		return err
+	}
+	if hint != "" && hints != nil {
+		fmt.Fprintln(hints, hint)
+	}
+	return nil
 }
 
 func generatePlan(p *Plan, dir, pkg, path string, standalone bool) error {
@@ -87,7 +158,9 @@ func generatePlan(p *Plan, dir, pkg, path string, standalone bool) error {
 	if standalone {
 		files["go.mod"] = []byte("module model\n\ngo 1.27.0\n")
 	}
-	if p.Encoder == nil {
+	if p.StaticEmbedding != nil {
+		err = staticFiles(files, p)
+	} else if p.Encoder == nil {
 		err = matrixFiles(files, p)
 	} else {
 		err = encoderFiles(files, p, path)

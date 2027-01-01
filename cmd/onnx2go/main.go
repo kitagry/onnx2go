@@ -28,7 +28,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	return compiler.GeneratePackage(raw, *dir, pkg)
+	return compiler.GeneratePackageWithHints(raw, *dir, pkg, os.Stderr)
 }
 func main() {
 	if err := run(os.Args[1:]); err != nil {

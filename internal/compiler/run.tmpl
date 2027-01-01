@@ -30,29 +30,30 @@ func (m *Model) Run(ctx context.Context, in Input) (Output, error) {
  if err != nil {
   return Output{}, err
  }
- dims := []int{shape[0], {{if .Search}}shape[1], width{{else}}1{{end}}}
+ dims := []int{shape[0], {{if .Modern}}shape[1], vocabulary{{else if .Search}}shape[1], width{{else}}1{{end}}}
  return Output{ {{.Output}}: Tensor[float32]{Shape: dims, Data: data}}, nil
 }
 {{end}}
 
 func (m *Model) RunTokens(ctx context.Context, s *Scratch, ids, mask []int64, n int) ([]float32, error) {
- {{if .Search}}return unit(m.Mean(ctx,s,ids,mask,n))
+ {{if .Search}}return unit(m.execute(ctx,s,ids,mask,nil,n,false)){{else}}return m.execute(ctx,s,ids,mask,nil,n,false){{end}}
 }
+{{if and .Search (not .BGE)}}
 func (m *Model) Mean(ctx context.Context, s *Scratch, ids, mask []int64, n int) ([]float32, error) {
- {{end}}return m.execute(ctx,s,ids,mask,nil,n,false)
+ return m.execute(ctx,s,ids,mask,nil,n,false)
 }
-
+{{end}}
 func (m *Model) execute(ctx context.Context,s *Scratch,ids,mask,types []int64,n int,raw bool)([]float32,error){
 	if n < 1 || n > maxLength || len(ids) != len(mask) || len(ids) == 0 || len(ids)%n != 0 || len(ids)/n > maxBatch {
 		return nil, errors.New("invalid input shape")
 	}
 	spans, total := layout(mask, n)
-	{{if .Search}}if raw {
+	{{if or .Search .Modern}}{{if .Search}}if raw { {{end}}
     for i := range spans {
      spans[i] = n
    }
    total = len(ids)
- }
+ {{if .Search}}}{{end}}
  {{end}}r := (total + 3) / 4 * 4 * width
 	buf := s.space(r)
 	x, z, y, q := buf[:r], buf[r:2*r], buf[2*r:3*r], buf[3*r:]
@@ -76,14 +77,14 @@ func (m *Model) execute(ctx context.Context,s *Scratch,ids,mask,types []int64,n 
 	m.normalize(x)
  workers:=s.parallelism(total)
 	for i := range m.layers {
-		if err := m.layers[i].apply(ctx, workers, mask, n, spans, {{if .Search}}false{{else}}i == len(m.layers)-1{{end}}, x, z, y, q); err != nil {
+		if err := m.layers[i].apply(ctx, workers, mask, n, spans, {{if or .Search .Modern}}false{{else}}i == len(m.layers)-1{{end}}, x, z, y, q); err != nil {
 			return nil, err
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-{{if .Search}}if raw{
+{{if .Modern}}return m.logits(ctx,x,z,y,total){{else if .Search}}if raw{
  out := x[:total*width]
   for _, v := range out {
    if !finite(v) {
@@ -92,7 +93,7 @@ func (m *Model) execute(ctx context.Context,s *Scratch,ids,mask,types []int64,n 
   }
   return append([]float32(nil), out...), nil
  }
- return meanPool(x, spans, mask, n){{else}}
+ {{if .BGE}}return clsPool(x, spans, mask, n){{else}}return meanPool(x, spans, mask, n){{end}}{{else}}
 	batch := len(spans)
 	for i := range batch {
 		norm(x[i*256:i*256+256], m.end, z[i*256:])
