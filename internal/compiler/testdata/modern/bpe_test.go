@@ -108,3 +108,15 @@ func TestCombiningSequence(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizedInputAllocations(t *testing.T) {
+	for _, s := range []string{"The capital of France is [MASK].", strings.Repeat("こんにちは", 100)} {
+		if n := testing.AllocsPerRun(50, func() {
+			if normalizeLong(s) != s {
+				t.Fatal("changed normalized input")
+			}
+		}); n != 0 {
+			t.Errorf("%g allocs", n)
+		}
+	}
+}

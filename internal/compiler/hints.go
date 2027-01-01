@@ -20,11 +20,15 @@ func (r modelRequirements) hint(f *modfile.File) string {
 		{text, "/unicode/norm", textVersion},
 	} {
 		current := requiredVersion(f, dep.path)
-		if current != "" {
-			target := replacementFor(f, dep.path, current)
-			if dep.path == hf && needsText && target.Path != "" && target.Version == "" {
-				directText = true
+		target := replacementFor(f, dep.path, current)
+		if dep.path == hf && needsText {
+			effective := target
+			if current == "" || target.Path == "" && semver.Compare(current, dep.version) < 0 {
+				effective = replacementFor(f, hf, dep.version)
 			}
+			directText = effective.Path != "" && effective.Version == ""
+		}
+		if current != "" {
 			if dep.path == hf && current == dep.version && target.Path == "" && (missingTokenizerImports(f) || needsText) {
 				args = append(args, dep.path+dep.pkg+"@"+dep.version)
 				continue

@@ -171,3 +171,30 @@ func TestModernLocalTokenizerHint(t *testing.T) {
 		}
 	}
 }
+
+func TestModernPlannedReplacement(t *testing.T) {
+	const hf = "github.com/gomlx/go-huggingface"
+	const install = "In the output module, run:\n  GOWORK=off go get " + hf + "/tokenizers/hftokenizer@v0.4.58"
+	const text = " golang.org/x/text/unicode/norm@v0.38.0"
+	const replace = "replace " + hf + " v0.4.58 => ./local\n"
+	modern := (&Plan{Encoder: &Encoder{Modern: true}}).modelRequirements()
+	for _, tc := range []struct{ mod, want string }{
+		{replace, install + text},
+		{"replace " + hf + " => ./local", install + text},
+		{"require " + hf + " v0.4.57\n" + replace, install + text},
+		{replace + "require golang.org/x/text v0.38.0", install},
+		{"replace " + hf + " v0.4.57 => ./local", install},
+		{"", install},
+	} {
+		f, err := modfile.Parse("go.mod", []byte("module example.org/app\n"+tc.mod+"\n"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := modern.hint(f); got != tc.want {
+			t.Errorf("%s: got %q", tc.mod, got)
+		}
+		if got := (modelRequirements{goMLX: true}).hint(f); got != install {
+			t.Errorf("unexpected hint: %q", got)
+		}
+	}
+}

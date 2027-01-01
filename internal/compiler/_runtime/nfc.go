@@ -10,7 +10,7 @@ import (
 
 // GoMLX normalizes at stream-safe boundaries, but HF orders marks across the entire sequence.
 func normalizeLong(s string) string {
-	if len(s) < 30 || unorm.NFC.IsNormalString(s) {
+	if len(s) < 30 || unorm.NFC.QuickSpanString(s) == len(s) {
 		return s
 	}
 	var out strings.Builder

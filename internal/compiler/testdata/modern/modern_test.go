@@ -149,3 +149,46 @@ func TestCanceledLogits(t *testing.T) {
 		t.Errorf("allocated on cancellation: %g", allocs)
 	}
 }
+
+func TestMaskedWindows(t *testing.T) {
+	const n = 513
+	mask := make([]int64, n)
+	mask[128], mask[384] = 1, 1
+	q, y := make([]float32, n*3*width), make([]float32, n*width)
+	for _, sign := range []float32{1, -1} {
+		for i := range n {
+			for h := range 2 {
+				q[i*3*width+2*width+h*headWidth] = sign * float32((h+1)*(1+i%7))
+			}
+		}
+		attendHeads(q, y, mask, false, true, true, 0, 2)
+		for _, j := range []int{0, 63, 64, 128, 192, 193, 256, 319, 320, 384, 448, 449, 512} {
+			_, _, empty := window(mask, j)
+			if empty != (j < 64 || j > 192 && j < 320 || j > 448) {
+				t.Fatal(j)
+			}
+			for h := range 2 {
+				want := float32(0)
+				if empty {
+					for i := 0; i < n; i += 256 {
+						var partial float32
+						for k := i; k < min(i+256, n); k++ {
+							v := q[k*3*width+2*width+h*headWidth]
+							partial = float32(math.FMA(float64(v), float64(float32(1.0/n)), float64(partial)))
+						}
+						want += partial
+					}
+				} else {
+					source := 128
+					if j > 256 {
+						source = 384
+					}
+					want = q[source*3*width+2*width+h*headWidth]
+				}
+				if got := y[j*width+h*headWidth]; got != want {
+					t.Fatalf("row %d head %d got %g want %g", j, h, got, want)
+				}
+			}
+		}
+	}
+}

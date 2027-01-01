@@ -6,15 +6,15 @@ import "math"
 
 func finite(x float32) bool      { return math.Float32bits(x)&0x7f800000 != 0x7f800000 }
 func norm(x, scale, y []float32) { normalize(x, scale, nil, y) }
-func window(mask []int64, j int) (int, int) {
+func window(mask []int64, j int) (int, int, bool) {
 	lo, hi := max(0, j-64), min(len(mask), j+65)
 	for _, v := range mask[lo:hi] {
 		if v != 0 {
-			return lo, hi
+			return lo, hi, false
 		}
 	}
 	// An entirely masked row gives every position the same softmax weight.
-	return 0, len(mask)
+	return 0, len(mask), true
 }
 
 func attend(q, y []float32, mask []int64, last, local, scale bool) {
@@ -44,6 +44,7 @@ func attendHeads(q, y []float32, mask []int64, last, local, scale bool, startHea
 	}
 	var scores [maxLength]float32
 	for h := startHead * headWidth; h < endHead*headWidth; h += headWidth {
+		var uniform []float32
 		src := q[h:]
 		for j := range n {
 			copy(values[j][:], src[j*3*width+2*width:j*3*width+2*width+headWidth])
@@ -58,7 +59,16 @@ func attendHeads(q, y []float32, mask []int64, last, local, scale bool, startHea
 			row := src[j*3*width : j*3*width+headWidth]
 			lo, hi := 0, n
 			if local {
-				lo, hi = window(mask, j)
+				var empty bool
+				lo, hi, empty = window(mask, j)
+				if maxLength > 512 && empty {
+					dst := y[j*width+h:][:headWidth]
+					if uniform != nil {
+						copy(dst, uniform)
+						continue
+					}
+					uniform = dst
+				}
 			}
 			start, end := lo/lanes*lanes, (hi+lanes-1)/lanes*lanes
 			if maxLength > 512 && scale && local {
