@@ -114,20 +114,12 @@ type workspace struct {
 }
 
 func (w *workspace) take(n int) []float32 {
-	best := -1
-	for j, d := range &w.free {
-		if cap(d) >= n && (best < 0 || cap(d) < cap(w.free[best])) {
-			best = j
-			if cap(d) == n {
-				break
-			}
+	for i, d := range &w.free {
+		if cap(d) == n {
+			w.free[i] = nil
+			w.retained -= n
+			return d[:n]
 		}
 	}
-	if best < 0 {
-		return make([]float32, n)
-	}
-	d := w.free[best]
-	w.free[best] = nil
-	w.retained -= cap(d)
-	return d[:n]
+	return make([]float32, n)
 }

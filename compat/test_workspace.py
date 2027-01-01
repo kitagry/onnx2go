@@ -79,6 +79,8 @@ func TestRetainedCapacity(t *testing.T){
  retained:=0
  for _,buf:=range ws.free{retained+=cap(buf)}
  if retained>limit{t.Fatal("retained floats",retained)}
+ if got:=cap(ws.take(512));got!=512{t.Fatal("oversized backing array",got)}
+ if got:=cap(ws.take(limit));got!=limit||ws.retained!=0{t.Fatal("lost exact match",got,ws.retained)}
 }
 func TestReusedProduct(t *testing.T){
  for _,product:=range []func(Tensor,Tensor,...*workspace)Tensor{matMul,packedProduct}{
