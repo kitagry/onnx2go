@@ -183,6 +183,7 @@ func (a *aotGenerator) node(i int, n *Node) {
 		types(1)
 		args = append(args, fmt.Sprint(integer("axis", -1)))
 	case "LayerNormalization":
+		check(integer("stash_type", 1) == 1, "unsupported LayerNormalization stash_type")
 		a.sources["broadcast"] = true
 		if len(inputs) == 2 {
 			types(1, 1)
