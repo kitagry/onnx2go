@@ -119,3 +119,26 @@ class GraphTest(unittest.TestCase):
         nodes[15].input[1], nodes[16].input[1] = "token_type_ids", "input_ids"
         with self.assertRaisesRegex(ValueError, "type embedding shape"):
             analyze(model)
+
+    @unittest.skipUnless(os.getenv("GOAMD64") in ("v3", "v4"), "requires amd64 SIMD")
+    def test_generated_gelu(self):
+        from pathlib import Path
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+
+        root = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([sys.executable, root / "generate.py", os.environ["MODEL"]],
+                           cwd=tmp, check=True)
+            kernels = Path(tmp) / "kernels"
+            kernels.mkdir()
+            for pattern in ("v*_gen.go", "gelu_runtime_gen.go", "finite*_runtime_gen.go"):
+                for path in Path(tmp).glob(pattern):
+                    shutil.copy(path, kernels)
+            test = (root / "internal/compiler/testdata/gelu_test.go").read_text()
+            (kernels / "gelu_test.go").write_text(test.replace("package model", "package main", 1))
+            (kernels / "go.mod").write_text("module example.org/kernels\n\ngo 1.27.0\n")
+            env = dict(os.environ, GOEXPERIMENT="simd", CGO_ENABLED="0", GOWORK="off")
+            subprocess.run(["go", "test", "-buildvcs=false", "."], cwd=kernels, env=env, check=True)

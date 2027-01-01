@@ -38,11 +38,7 @@ func TestGeneratedEncoder(t *testing.T) {
 	if err := generatePlan(p, dir, "model", "model", true); err != nil {
 		t.Fatal(err)
 	}
-	src, err := os.ReadFile("testdata/encoder_test.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "encoder_test.go"), src, 0600); err != nil {
+	if err := os.CopyFS(dir, os.DirFS("testdata")); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("go", "test", "-buildvcs=false", "-v")

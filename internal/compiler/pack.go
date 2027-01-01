@@ -121,7 +121,7 @@ func encoderFiles(files map[string][]byte, p *Plan, path string) error {
 			names = append(names, "e5")
 		}
 	} else {
-		names = append(names, "gelu", "reranker", "api")
+		names = append(names, "gelu", "finite_amd64", "finite_arm64", "reranker", "api")
 	}
 	for _, name := range names {
 		data, err := sources.ReadFile("_runtime/" + name + ".go")

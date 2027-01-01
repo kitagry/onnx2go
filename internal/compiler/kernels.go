@@ -11,37 +11,25 @@ func (e *emitter) line(format string, args ...any) { fmt.Fprintf(e, format+"\n",
 func kernels(width, head, lanes int, search bool) []byte {
 	target, round := "amd64.v4", "RoundScaled(0)"
 	bits := fmt.Sprintf("AsFloat32x%d()", lanes)
-	finite := "x.Abs().LessEqual(splat(math.MaxFloat32)).ToBits() == (1<<lanes)-1"
 	switch lanes {
 	case 4:
 		target, round = "arm64", "Round()"
 		bits = "ToBits().BitsToFloat32()"
-		finite = "x.Abs().ToBits().ReduceMax() <= math.Float32bits(math.MaxFloat32)"
 	case 8:
 		target, round = "amd64.v3 && !amd64.v4", "Round()"
-	}
-	imports := ""
-	if !search {
-		imports = `import "math"`
 	}
 	var e emitter
 	e.line(`//go:build goexperiment.simd && %s
 
 package main
 import "simd/archsimd"
-%s
 const lanes=%d
 type vector=archsimd.Float32x%d
 func loadVec(x []float32) vector{return archsimd.LoadFloat32x%d(x)}
 func splat(x float32)vector{return archsimd.BroadcastFloat32x%d(x)}
 func nearest(x vector)vector{return x.%s}
 func pow2(n vector)vector{return n.Add(splat(127)).ConvertToInt32().ShiftAllLeft(23).%s}
-`, target, imports, lanes, lanes, lanes, lanes, round, bits)
-	if !search {
-		e.line("func allFinite(x vector)bool{return %s}", finite)
-	}
-	e.line(`
-func vectorAV(values [][headWidth]float32,scores,dst []float32){`)
+func vectorAV(values [][headWidth]float32,scores,dst []float32){`, target, lanes, lanes, lanes, lanes, round, bits)
 	for j := 0; j < head; j += lanes {
 		e.line("var v%d vector", j)
 	}
