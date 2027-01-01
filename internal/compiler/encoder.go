@@ -8,10 +8,13 @@ import (
 )
 
 type Encoder struct {
-	Search, MiniLM, BGE, Modern bool
-	Fields                      []string
-	Layers                      []Layer
+	Search, MiniLM, BGE, Modern, BERT bool
+	Fields                            []string
+	Layers                            []Layer
 }
+
+func (e *Encoder) Absolute() bool { return e.Search || e.BERT }
+
 type Layer struct {
 	Pre, Scale, Proj, In, Out []string
 	QKV                       [3][]string
@@ -115,7 +118,7 @@ func (m matcher) linear(k string, rows, cols int64) (string, []string) {
 	return x, params
 }
 
-func matchEncoder(p *Plan, src map[string]*Node, g *Graph, sets map[string]int64) *Encoder {
+func matchEncoder(p *Plan, src map[string]*Node, g *Graph, sets map[string]int64, bert bool) *Encoder {
 	search := len(g.Inputs) == 3
 	m := matcher{p, src, search, search && sets[""] == 14}
 	inputs := []string{"input_ids", "attention_mask"}
@@ -143,7 +146,7 @@ func matchEncoder(p *Plan, src map[string]*Node, g *Graph, sets map[string]int64
 		}
 	}
 	check(count > 0, "missing attention")
-	enc := &Encoder{Search: search, MiniLM: m.miniLM, Layers: make([]Layer, count)}
+	enc := &Encoder{Search: search && !bert, BERT: bert, MiniLM: m.miniLM, Layers: make([]Layer, count)}
 	out := p.Outputs[0]
 	k := out
 	if search {
@@ -168,37 +171,22 @@ func matchEncoder(p *Plan, src map[string]*Node, g *Graph, sets map[string]int64
 		}
 	}
 	emb, start := m.norm(k)
-	fields := m.embeddings(emb)
+	fields := m.embeddings(emb, bert)
 	enc.Fields = append(append(fields, start...), enc.Fields...)
 	return enc
 }
-func (m matcher) embeddings(k string) []string {
+func (m matcher) embeddings(k string, bert bool) []string {
 	if !m.search {
 		w, id := m.two(k, "Gather axis=0")
 		same(id, "input_ids")
 		return []string{m.weight(w, 102400, 256)}
 	}
-	sum, pos := m.two(k, "Add")
-	word, typ := m.two(sum, "Add")
-	w, id := m.two(word, "Gather")
-	same(id, "input_ids")
-	t, id := m.two(typ, "Gather")
-	same(id, "token_type_ids")
-	p, slice := m.two(pos, "Gather")
-	v := m.op(slice, "Slice", 5)
-	table := m.tensor(v[0], 7, 1, 512)
-	for i := range 512 {
-		check(table.integer(i) == int64(i), "invalid positions")
+	fields := m.bertEmbeddings(k)
+	if !bert {
+		rows := m.Constants[fields[0]].Dims[0]
+		check(rows == 250037 || !m.miniLM && rows == 30522, "unsupported vocabulary size %d", rows)
 	}
-	m.ints(v[1], 0)
-	m.ints(v[3], 1)
-	m.ints(v[4], 1)
-	same(m.dim(m.unsqueezeZero(v[2]), 1), "input_ids")
-	vocab := int64(250037)
-	if !m.miniLM && m.Constants[w] != nil && slices.Equal(m.Constants[w].Dims, []int64{30522, 384}) {
-		vocab = 30522
-	}
-	return []string{m.weight(w, vocab, 384), m.weight(t, 2, 384), m.weight(p, 512, 384)}
+	return fields
 }
 func (m matcher) unsqueezeZero(k string) string {
 	if m.miniLM {

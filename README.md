@@ -17,7 +17,7 @@ onnx2go generate model.onnx --output ./internal/search
 onnx2go generate model.onnx --output ./internal/my-model --package mymodel
 ```
 
-Import `example.org/app/internal/search` as `search` or `example.org/app/internal/my-model` as `mymodel`. The last directory name sets the package name unless overridden. Use `--package` for invalid identifiers, Go keywords, `_`, `documentation` or `main`. The directory must still form a valid Go import path outside vendored dependencies. Outside a module, generation creates a standalone module named `model` except for BGE, ModernBERT and Japanese static embeddings, which require an existing module.
+Import `example.org/app/internal/search` as `search` or `example.org/app/internal/my-model` as `mymodel`. The last directory name sets the package name unless overridden. Use `--package` for invalid identifiers, Go keywords, `_`, `documentation` or `main`. The directory must still form a valid Go import path outside vendored dependencies. Outside a module, default generation creates a standalone module named `model` except for BGE, ModernBERT and Japanese static embeddings, which require an existing module.
 
 Each package exposes `Input`, `Output` and `Run(ctx, input)` on the loaded model. Field names capitalize words separated by punctuation or underscores. Names without an exported first letter get a `Value` prefix. Collisions get numeric suffixes starting at 2 in graph order.
 
@@ -55,7 +55,9 @@ func infer(ctx context.Context) (search.Tensor, error) {
 
 ## Encoders
 
-The following encoder patterns generate SIMD packages. The compiler matches data flow, attributes, parameter shapes and shape-building expressions. Except for BGE and ModernBERT, it accepts reordered nodes and changed finite FP32 parameters. BGE and ModernBERT require the exact ONNX and tokenizer checksums in [models.json](compat/models.json). The compiler requires the original input signatures, dynamic batch and sequence dimensions, layer structures, widths and tokenizer files. The rotary classifier uses opset 14 with Microsoft FastGelu 1. E5 and BGE use opset 11 and multilingual MiniLM and ModernBERT use opset 14. Their internal operators are only supported within these patterns.
+For fine-tuned models matching the [opset 14 BERT pattern](compat/bert.md), use `onnx2go generate model.onnx --bert --output ./encoder`. Supply token IDs, masks and segment IDs to the generated `Run` to get the last hidden state at each position. This mode needs no tokenizer dependency and leaves module files untouched.
+
+The default encoder patterns generate SIMD packages. The compiler matches data flow, attributes, parameter shapes and shape-building expressions. Except for BGE and ModernBERT, it accepts reordered nodes and changed finite FP32 parameters. BGE and ModernBERT require the exact ONNX and tokenizer checksums in [models.json](compat/models.json). The compiler requires the original input signatures, dynamic batch and sequence dimensions, layer structures, widths and tokenizer files. The rotary classifier uses opset 14 with Microsoft FastGelu 1. E5 and BGE use opset 11 and multilingual MiniLM and ModernBERT use opset 14. Their internal operators are only supported within these patterns.
 
 Use `Tensor[int64]{Shape: []int{batch, length}, Data: ids}` for `InputIds`, `AttentionMask` and, for search encoders, `TokenTypeIds` (0 or 1). Supply every field. `Run` returns row-major `Tensor[float32]` values with the graph output shape. The classifier returns `Logits` of shape [batch, 1]. Search encoders return `LastHiddenState` of shape [batch, length, 384], including padding positions.
 

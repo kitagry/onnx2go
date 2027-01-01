@@ -90,6 +90,14 @@ func (r modelRequirements) verify(raw []byte) error {
 }
 
 func GeneratePackageWithHints(raw []byte, dir string, override *string, hints io.Writer) error {
+	return generatePackage(raw, dir, override, hints, false)
+}
+
+func GenerateBERT(raw []byte, dir string, override *string) error {
+	return generatePackage(raw, dir, override, io.Discard, true)
+}
+
+func generatePackage(raw []byte, dir string, override *string, hints io.Writer, bert bool) error {
 	pkg := filepath.Base(filepath.Clean(dir))
 	if override != nil {
 		pkg = *override
@@ -105,9 +113,12 @@ func GeneratePackageWithHints(raw []byte, dir string, override *string, hints io
 	if err != nil {
 		return err
 	}
-	p, err := Analyze(m)
+	p, err := analyze(m, bert)
 	if err != nil {
 		return err
+	}
+	if bert {
+		return generatePlan(p, dir, pkg, path, false)
 	}
 	req := p.modelRequirements()
 	if err := req.verify(raw); err != nil {

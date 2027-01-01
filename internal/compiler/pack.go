@@ -108,14 +108,17 @@ func encoderFiles(files map[string][]byte, p *Plan, path string) error {
 			fields = append(fields, w.modernEmbedding(p.Constants[k]))
 			continue
 		}
-		fields = append(fields, w.ref(!enc.Search && i == 3, k))
+		fields = append(fields, w.ref(!enc.Absolute() && i == 3, k))
 	}
 	for _, l := range enc.Layers {
 		layers = append(layers, w.layer(l))
 	}
 	width, head, eps, binaryName := 256, 64, 1e-5, "model.bin"
-	names := []string{"attention", "model", "tokenfile"}
-	if !enc.Modern {
+	names := []string{"attention", "model"}
+	if !enc.BERT {
+		names = append(names, "tokenfile")
+	}
+	if !enc.Modern && !enc.BERT {
 		names = append(names, "batch", "pool")
 	}
 	partialSums := enc.BGE || enc.Modern
@@ -127,18 +130,26 @@ func encoderFiles(files map[string][]byte, p *Plan, path string) error {
 		}
 		files["LICENSE-onnxruntime"] = license
 	} else {
-		names = append(names, "token", "standard")
+		names = append(names, "standard")
+		if !enc.BERT {
+			names = append(names, "token")
+		}
 	}
 	if enc.Modern {
 		width, binaryName = 768, "modern.bin"
 		names = append(names, "modern", "bpe", "nfc", "rope")
-	} else if enc.Search {
+	} else if enc.Absolute() {
 		width, head, eps, binaryName = 384, 32, 1e-12, "e5.bin"
 		names = append(names, "search")
-		if !enc.BGE {
+		if enc.Search {
+			names = append(names, "search_text")
+		}
+		if enc.Search && !enc.BGE {
 			names = append(names, "normalize")
 		}
-		if enc.BGE {
+		if enc.BERT {
+			binaryName = "bert.bin"
+		} else if enc.BGE {
 			names = append(names, "bge")
 			binaryName = "bge.bin"
 		} else if enc.MiniLM {
@@ -169,6 +180,9 @@ func encoderFiles(files map[string][]byte, p *Plan, path string) error {
  const vocabulary=%d
  func bind(w []float32)*Model{return &Model{%s,[]layer{%s}}}
 `, len(w.data)/4, sha256.Sum256(w.data), width, head, eps, p.Constants[enc.Fields[0]].Dims[0], strings.Join(fields, ","), strings.Join(layers, ","))
+	if enc.BERT {
+		plan.WriteString("const miniLM=true\nconst maxLength=512\n")
+	}
 	tmpl, err := template.New("run").Parse(runTemplate)
 	if err != nil {
 		return err
@@ -178,10 +192,10 @@ func encoderFiles(files map[string][]byte, p *Plan, path string) error {
 	}
 	files["plan_gen.go"] = []byte(plan.String())
 	files["out/"+binaryName] = w.data
-	files["neon_arm64.go"] = kernels(width, head, 4, enc.Search, partialSums)
-	files["v3_gen.go"] = kernels(width, head, 8, enc.Search, partialSums)
-	files["v4_gen.go"] = kernels(width, head, 16, enc.Search, partialSums)
-	if !enc.Search && !enc.Modern {
+	files["neon_arm64.go"] = kernels(width, head, 4, enc.Absolute(), partialSums)
+	files["v3_gen.go"] = kernels(width, head, 8, enc.Absolute(), partialSums)
+	files["v4_gen.go"] = kernels(width, head, 16, enc.Absolute(), partialSums)
+	if !enc.Absolute() && !enc.Modern {
 		library := map[string][]byte{}
 		for name, data := range files {
 			if strings.HasSuffix(name, ".go") {
@@ -202,7 +216,7 @@ func encoderFiles(files map[string][]byte, p *Plan, path string) error {
 		return err
 	}
 	files["plan_gen.go"] = []byte(plan.String())
-	if enc.Modern {
+	if enc.Modern || enc.BERT {
 		return nil
 	}
 	cmd := "rerank"

@@ -6,7 +6,7 @@ type Tensor[T int64 | float32] struct {
 
 type Input struct {
  InputIds, AttentionMask Tensor[int64]
- {{if .Search}}TokenTypeIds Tensor[int64]{{end}}
+ {{if .Absolute}}TokenTypeIds Tensor[int64]{{end}}
 }
 
 type Output struct {
@@ -21,21 +21,21 @@ func (m *Model) Run(ctx context.Context, in Input) (Output, error) {
  if len(shape) != 2 || shape[0] < 1 || shape[0] > maxBatch || shape[1] < 1 || shape[1] > maxLength {
   return Output{}, errors.New("invalid input_ids shape")
  }
- for _, t := range []Tensor[int64]{in.InputIds, in.AttentionMask, {{if .Search}}in.TokenTypeIds,{{end}}} {
+ for _, t := range []Tensor[int64]{in.InputIds, in.AttentionMask, {{if .Absolute}}in.TokenTypeIds,{{end}}} {
   if len(t.Shape) != 2 || t.Shape[0] != shape[0] || t.Shape[1] != shape[1] || len(t.Data) != shape[0]*shape[1] {
    return Output{}, errors.New("expected matching input shapes and data lengths")
   }
  }
- data, err := m.execute(ctx, new(Scratch), in.InputIds.Data, in.AttentionMask.Data, {{if .Search}}in.TokenTypeIds.Data{{else}}nil{{end}}, shape[1], true)
+ data, err := m.execute(ctx, new(Scratch), in.InputIds.Data, in.AttentionMask.Data, {{if .Absolute}}in.TokenTypeIds.Data{{else}}nil{{end}}, shape[1], true)
  if err != nil {
   return Output{}, err
  }
- dims := []int{shape[0], {{if .Modern}}shape[1], vocabulary{{else if .Search}}shape[1], width{{else}}1{{end}}}
+ dims := []int{shape[0], {{if .Modern}}shape[1], vocabulary{{else if .Absolute}}shape[1], width{{else}}1{{end}}}
  return Output{ {{.Output}}: Tensor[float32]{Shape: dims, Data: data}}, nil
 }
 {{end}}
 
-func (m *Model) RunTokens(ctx context.Context, s *Scratch, ids, mask []int64, n int) ([]float32, error) {
+{{if not .BERT}}func (m *Model) RunTokens(ctx context.Context, s *Scratch, ids, mask []int64, n int) ([]float32, error) {
  {{if .Search}}return unit(m.execute(ctx,s,ids,mask,nil,n,false)){{else}}return m.execute(ctx,s,ids,mask,nil,n,false){{end}}
 }
 {{if and .Search (not .BGE)}}
@@ -43,12 +43,13 @@ func (m *Model) Mean(ctx context.Context, s *Scratch, ids, mask []int64, n int) 
  return m.execute(ctx,s,ids,mask,nil,n,false)
 }
 {{end}}
+{{end}}
 func (m *Model) execute(ctx context.Context,s *Scratch,ids,mask,types []int64,n int,raw bool)([]float32,error){
 	if n < 1 || n > maxLength || len(ids) != len(mask) || len(ids) == 0 || len(ids)%n != 0 || len(ids)/n > maxBatch {
 		return nil, errors.New("invalid input shape")
 	}
 	spans, total := layout(mask, n)
-	{{if or .Search .Modern}}{{if .Search}}if raw { {{end}}
+	{{if or .Absolute .Modern}}{{if .Search}}if raw { {{end}}
     for i := range spans {
      spans[i] = n
    }
@@ -64,7 +65,7 @@ func (m *Model) execute(ctx context.Context,s *Scratch,ids,mask,types []int64,n 
 		}
 		if i%n < spans[i/n] {
 			typ := 0
- {{if .Search}}if types != nil {
+ {{if .Absolute}}if types != nil {
     if types[i] < 0 || types[i] > 1 {
      return nil, errors.New("invalid token_type_ids")
     }
@@ -77,14 +78,14 @@ func (m *Model) execute(ctx context.Context,s *Scratch,ids,mask,types []int64,n 
 	m.normalize(x)
  workers:=s.parallelism(total)
 	for i := range m.layers {
-		if err := m.layers[i].apply(ctx, workers, mask, n, spans, {{if or .Search .Modern}}false{{else}}i == len(m.layers)-1{{end}}, x, z, y, q); err != nil {
+		if err := m.layers[i].apply(ctx, workers, mask, n, spans, {{if or .Absolute .Modern}}false{{else}}i == len(m.layers)-1{{end}}, x, z, y, q); err != nil {
 			return nil, err
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-{{if .Modern}}return m.logits(ctx,x,z,y,total){{else if .Search}}if raw{
+{{if .Modern}}return m.logits(ctx,x,z,y,total){{else if .Absolute}}{{if .Search}}if raw{ {{end}}
  out := x[:total*width]
   for _, v := range out {
    if !finite(v) {
@@ -92,8 +93,8 @@ func (m *Model) execute(ctx context.Context,s *Scratch,ids,mask,types []int64,n 
    }
   }
   return append([]float32(nil), out...), nil
- }
- {{if .BGE}}return clsPool(x, spans, mask, n){{else}}return meanPool(x, spans, mask, n){{end}}{{else}}
+ {{if .Search}}}
+ {{if .BGE}}return clsPool(x, spans, mask, n){{else}}return meanPool(x, spans, mask, n){{end}}{{end}}{{else}}
 	batch := len(spans)
 	for i := range batch {
 		norm(x[i*256:i*256+256], m.end, z[i*256:])
