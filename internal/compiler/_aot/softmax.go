@@ -2,7 +2,8 @@ package model
 
 import "slices"
 
-func softmax(x Tensor) Tensor {
+func softmax(x Tensor, dim int64) Tensor {
+	require(dim == -1 || dim == int64(len(x.Shape)-1), "expected last axis")
 	require(len(x.Shape) > 0, "Softmax rank")
 	n := x.Shape[len(x.Shape)-1]
 	y := allocate[float32](x.Shape)

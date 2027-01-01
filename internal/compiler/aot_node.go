@@ -60,7 +60,7 @@ func (a *aotGenerator) node(i int, n *Node) {
 		types(1, 1)
 		l, r := inputs[0].shape, inputs[1].shape
 		if l != nil && r != nil {
-			check(len(l) >= 2 && len(r) >= 2 && l[len(l)-1] == r[len(r)-2], "MatMul shape mismatch at node %d", i)
+			check(len(l) >= 2 && len(r) >= 2 && (l[len(l)-1] < 0 || r[len(r)-2] < 0 || l[len(l)-1] == r[len(r)-2]), "MatMul shape mismatch at node %d", i)
 			if len(l) == 2 && len(r) == 2 {
 				shape = []int{l[0], r[1]}
 			}
@@ -71,6 +71,10 @@ func (a *aotGenerator) node(i int, n *Node) {
 		check(k == 1 || k == 7, "unsupported %s type", n.Op)
 		if n.Op == "Equal" || n.Op == "LessOrEqual" {
 			k = 9
+		}
+		if n.Op == "Div" && k == 1 && a.normalized[n.Out[0]] {
+			op = "divForErf"
+			fn = op
 		}
 		a.sources["binary"] = true
 		a.sources["broadcast"] = true
@@ -142,10 +146,10 @@ func (a *aotGenerator) node(i int, n *Node) {
 		arity(1)
 	case "Softmax":
 		types(1)
-		check(integer("axis", -1) == -1, "unsupported Softmax axis")
+		args = append(args, fmt.Sprint(integer("axis", -1)))
 	case "LayerNormalization":
 		types(1, 1, 1)
-		check(integer("axis", -1) == -1, "unsupported LayerNormalization axis")
+		args = append(args, fmt.Sprint(integer("axis", -1)))
 		eps := float32(1e-5)
 		if attrs["epsilon"] != nil {
 			eps = attr("epsilon", 1).F
@@ -169,4 +173,54 @@ func (a *aotGenerator) node(i int, n *Node) {
 			fmt.Fprintf(&a.code, "if err:=finite(%s);err!=nil{return Output{},err}\n", expr)
 		}
 	}
+}
+
+// Match MLAS rounding only for private normalization values that cannot reach a discrete decision.
+func erfInputs(g *Graph) map[string]bool {
+	uses := map[string]int{}
+	public := map[string]bool{}
+	for _, v := range g.Outputs {
+		public[v.Name] = true
+	}
+	constants := map[string]*Tensor{}
+	for _, t := range g.Weights {
+		constants[t.Name] = t
+	}
+	for _, n := range g.Nodes {
+		for _, k := range n.In {
+			uses[k]++
+		}
+		if n.Op == "Constant" && len(n.Out) == 1 && len(n.Attr) == 1 {
+			constants[n.Out[0]] = n.Attr[0].T
+		}
+	}
+	sensitive := map[string]bool{}
+	candidates := map[string]bool{}
+	selected := map[string]bool{}
+	for _, n := range slices.Backward(g.Nodes) {
+		if n.Op == "Shape" {
+			continue
+		}
+		discrete := n.Op == "Equal" || n.Op == "LessOrEqual" || n.Op == "Cast"
+		for _, out := range n.Out {
+			discrete = discrete || sensitive[out]
+		}
+		if discrete {
+			for _, k := range n.In {
+				sensitive[k] = true
+			}
+			continue
+		}
+		if n.Op == "Erf" && len(n.In) == 1 && len(n.Out) == 1 && !public[n.Out[0]] {
+			k := n.In[0]
+			candidates[k] = uses[k] == 1 && !public[k]
+		}
+		if n.Op == "Div" && len(n.In) == 2 && len(n.Out) == 1 && candidates[n.Out[0]] {
+			t := constants[n.In[1]]
+			if t != nil && t.Kind == 1 && len(t.Dims) == 0 && t.float(0) == float32(math.Sqrt2) {
+				selected[n.Out[0]] = true
+			}
+		}
+	}
+	return selected
 }

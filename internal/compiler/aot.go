@@ -81,13 +81,14 @@ type aotValue struct {
 	shape []int
 }
 type aotGenerator struct {
-	values    map[string]aotValue
-	symbols   map[string]int
-	sources   map[string]bool
-	code      strings.Builder
-	data      []byte
-	counts    [8]int
-	constants map[*Tensor]aotValue
+	normalized map[string]bool
+	values     map[string]aotValue
+	symbols    map[string]int
+	sources    map[string]bool
+	code       strings.Builder
+	data       []byte
+	counts     [8]int
+	constants  map[*Tensor]aotValue
 }
 
 func (a *aotGenerator) define(name string, v aotValue) {
@@ -220,6 +221,7 @@ func (a *aotGenerator) generate(g *Graph) {
 		a.define(v.Name, x)
 		fmt.Fprintf(c, "if err:=validate(%s,%#v,dims);err!=nil{return Output{},err}\n", x.expr, x.shape)
 	}
+	a.normalized = erfInputs(g)
 	for i, n := range g.Nodes {
 		a.node(i, n)
 	}

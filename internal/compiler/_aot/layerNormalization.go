@@ -2,7 +2,8 @@ package model
 
 import "math"
 
-func layerNormalization(x, scale, bias Tensor, epsilon float32) Tensor {
+func layerNormalization(x, scale, bias Tensor, dim int64, epsilon float32) Tensor {
+	require(dim == -1 || dim == int64(len(x.Shape)-1), "expected last axis")
 	require(len(x.Shape) > 0, "LayerNormalization rank")
 	n := x.Shape[len(x.Shape)-1]
 	require(len(scale.Shape) == 1 && len(bias.Shape) == 1 && len(scale.Data) == n && len(bias.Data) == n, "LayerNormalization parameters")

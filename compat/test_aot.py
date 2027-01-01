@@ -131,7 +131,7 @@ func main(){
     def test_large_product(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            x = h.make_tensor_value_info("x", 1, ["M", 1])
+            x = h.make_tensor_value_info("x", 1, ["M", "K"])
             w = h.make_tensor_value_info("w", 1, [1, "N"])
             y = h.make_tensor_value_info("y", 1, ["M", "N"])
             nodes = [h.make_node("MatMul", ["x", "w"], ["y"])]

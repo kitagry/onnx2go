@@ -25,6 +25,11 @@ def tensor_graph():
     def const(name, values):
         op("Constant", "", name, value=onnx.numpy_helper.from_array(np.asarray(values)))
 
+    const("forty", np.float32(41))
+    const("unit", np.float32(1))
+    op("Div", "forty forty", "ratio")
+    op("Equal", "ratio unit", "exact")
+    op("Cast", "ratio", "integer", to=7)
     const("zero", 0)
     const("one", 1)
     const("two", 2)
@@ -63,8 +68,8 @@ def tensor_graph():
     op("Reshape", "transposed dims", "restored", allowzero=0)
     op("Unsqueeze", "x axes", "left")
     op("MatMul", "left transposed", "matrix")
-    op("Softmax", "matrix", "scores", axis=-1)
-    op("LayerNormalization", "x scale bias", "normalized", axis=-1, epsilon=1e-5)
+    op("Softmax", "matrix", "scores", axis=2)
+    op("LayerNormalization", "x scale bias", "normalized", axis=1, epsilon=1e-5)
     x = h.make_tensor_value_info("ids", 7, ["B", 3])
     model = h.make_model(h.make_graph(nodes, "ops", [x], []), ir_version=9,
                          opset_imports=[h.make_opsetid("", 18)])
@@ -155,3 +160,59 @@ func main(){
                     self.assertTrue((net / "rope.go").exists())
                 for other in ("Sin", "Cos", "Erf", "Softmax"):
                     self.assertEqual((net / (other.lower() + ".go")).exists(), name == other)
+
+    def test_erf_rounding(self):
+        for mode in ("continuous", "public", "shared", "cast", "equal"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "go.mod").write_text("module example.org/client\n\ngo 1.27.0\n")
+                nodes = [h.make_node("Div", ["x", "scale"], ["q"]),
+                         h.make_node("Erf", ["q"], ["e"]),
+                         h.make_node("Mul", ["e", "x"], ["y"])]
+                outputs = [h.make_tensor_value_info("y", 1, [4])]
+                if mode == "public":
+                    outputs.append(h.make_tensor_value_info("q", 1, [4]))
+                elif mode == "shared":
+                    nodes.append(h.make_node("Add", ["q", "x"], ["z"]))
+                    outputs.append(h.make_tensor_value_info("z", 1, [4]))
+                elif mode == "cast":
+                    nodes.append(h.make_node("Cast", ["y"], ["z"], to=7))
+                    outputs.append(h.make_tensor_value_info("z", 7, [4]))
+                elif mode == "equal":
+                    nodes.append(h.make_node("Equal", ["y", "x"], ["z"]))
+                    outputs.append(h.make_tensor_value_info("z", 9, [4]))
+                scale = h.make_tensor("scale", 1, [], [np.sqrt(2)])
+                graph = h.make_graph(nodes, "test", [h.make_tensor_value_info("x", 1, [4])],
+                                     outputs, [scale])
+                model = h.make_model(graph, opset_imports=[h.make_opsetid("", 18)], ir_version=9)
+                onnx.checker.check_model(model)
+                onnx.save(model, root / "test.onnx")
+                subprocess.run(["go", "run", "./cmd/onnx2go", "generate", root / "test.onnx",
+                                "--aot", "--output", root / "net"], cwd=ROOT, check=True)
+                code = (root / "net/model.go").read_text()
+                self.assertEqual(":= divForErf(" in code, mode == "continuous")
+                self.assertEqual(":= div(" in code, mode != "continuous")
+                self.assertEqual(code.count(":= erf("), 1)
+                data = np.array([0, -1.5, .3, 41], dtype="<f4")
+                session = ort.InferenceSession(model.SerializeToString(), providers=["CPUExecutionProvider"])
+                expected = session.run(None, {"x": data})
+                src = '''package main
+import ("context";"encoding/binary";"os";"example.org/client/net")
+func main(){
+ p,err:=net.Load("net/weights.bin");if err!=nil{panic(err)}
+ out,err:=p.Run(context.Background(),net.Input{X:net.Tensor{Shape:[]int{4},Data:[]float32{0,-1.5,.3,41}}})
+ if err!=nil{panic(err)}
+'''
+                for value in outputs:
+                    src += f"if err:=binary.Write(os.Stdout,binary.LittleEndian,out.{value.name.upper()}.Data);err!=nil{{panic(err)}}\n"
+                (root / "main.go").write_text(src + "}\n")
+                raw = subprocess.check_output(["go", "run", "."], cwd=root,
+                                              env=dict(os.environ, GOWORK="off", GOFLAGS="-buildvcs=false"))
+                for ref in expected:
+                    actual = np.frombuffer(raw[:ref.nbytes], ref.dtype)
+                    if ref.dtype == np.float32:
+                        np.testing.assert_allclose(actual, ref, rtol=1e-5, atol=1e-6)
+                    else:
+                        np.testing.assert_array_equal(actual, ref)
+                    raw = raw[ref.nbytes:]
+                self.assertFalse(raw)
