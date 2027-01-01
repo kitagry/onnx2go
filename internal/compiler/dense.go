@@ -2,7 +2,7 @@ package compiler
 
 import "fmt"
 
-func (p *Plan) expandDense(source map[string]*Node) {
+func (p *Plan) expandDense(source map[string]*Node, version int64) {
 	fresh := func(base string) string {
 		for i := 0; ; i++ {
 			key := fmt.Sprintf("%s.%d", base, i)
@@ -16,6 +16,10 @@ func (p *Plan) expandDense(source map[string]*Node) {
 	nodes := p.Nodes
 	p.Nodes = nil
 	for _, n := range nodes {
+		if n.Domain == "" && n.Op == "BatchNormalization" {
+			p.batchNorm(n, version, fresh)
+			continue
+		}
 		if n.Domain != "" || (n.Op != "Gemm" && n.Op != "Softmax") {
 			p.Nodes = append(p.Nodes, n)
 			continue

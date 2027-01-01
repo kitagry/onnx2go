@@ -29,7 +29,9 @@ Quantization can change rankings. Compare against the same graph with ONNX Runti
 
 ## Matrix graphs
 
-For default-domain opsets 11–18, the generated package supports FP32 matrices, MatMul, Add, Mul, Relu, initializers and tensor-valued Constant nodes. Add and Mul accept equal shapes or a matching row bias (vector or one row). Graph inputs and outputs must be rank two. Dimensions must be positive integers or named symbols. Shared symbols must match across inputs. MatMul requires matching inner dimensions at compile time. Other broadcasts, anonymous dimensions, unused nodes, sparse tensors and external data are unsupported.
+For default-domain opsets 11–18, the generated package supports FP32 matrices, MatMul, Add, Mul, Relu, initializers and tensor-valued Constant nodes. Add and Mul accept equal shapes or a matching row bias (vector or one row). Outputs and ordinary matrix inputs have rank two. Dimensions must be positive integers or named symbols. Shared symbols must match across inputs. MatMul requires matching inner dimensions at compile time. Other broadcasts, anonymous dimensions, unused nodes, sparse tensors and external data are unsupported.
+
+A single rank-four FP32 input can feed a leading Flatten (axis 1) or a constant Reshape to the same batch size and flattened width. Use `Image{Shape: []int{batch, channels, height, width}, Data: pixels}` with row-major data. Only Flatten allows a dynamic batch. Other dimensions must be fixed. Matrix BatchNormalization supports inference with constant channel vectors.
 
 The compiler folds constants, fuses single-use operations with Relu and reuses buffers after the last consumer. For a graph with input `x` and output `z`, use row-major data. A matching FP32 initializer supplies the default for a pointer input. An optional FP32 matrix consumed by `OptionalGetElement` (opset 15+) is also a pointer. Unwrapping nil returns an error.
 

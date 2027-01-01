@@ -25,7 +25,10 @@ def build(root):
     return cli
 
 
-def inputs(names):
+def inputs(names, rank):
+    if rank == 4 and names in (["input"], ["images"]):
+        pixels = np.linspace(0, 1, 784, dtype=np.float32)
+        return {names[0]: pixels.reshape(1, 1, 28, 28)}
     if names == ["input"]:
         return {"input": np.array([[5.1, -0.2, 1.4, 0.2]], dtype=np.float32)}
     values = {"input_ids": [2, 8, 9, 10, 11, 3, 0],
@@ -36,7 +39,7 @@ def inputs(names):
 
 def tensor(array):
     data = array.flatten().tolist()
-    if array.dtype == np.float32:
+    if array.dtype == np.float32 and array.ndim == 2:
         return dict(Rows=array.shape[0], Cols=array.shape[1], Data=data)
     return dict(Shape=array.shape, Data=data)
 
@@ -73,6 +76,7 @@ def probe(cli, path, pin):
         if not model.HasField("graph") or {s.domain: s.version for s in model.opset_import} != pin["opsets"]:
             raise ValueError("missing graph or unexpected opset")
         names = [v.name for v in model.graph.input]
+        rank = len(model.graph.input[0].type.tensor_type.shape.dim) if names else 0
         del model
         result[stage] = "pass"
         with tempfile.TemporaryDirectory() as tmp:
@@ -86,7 +90,7 @@ def probe(cli, path, pin):
             command(["go", "build", "-buildvcs=false", "-o", "infer", "."], work)
             result[stage] = "pass"
             stage = "run"
-            feed = inputs(names)
+            feed = inputs(names, rank)
             data = json.dumps([tensor(feed[name]) for name in names])
             weights, = (work / "model").rglob("*.bin")
             output = json.loads(command(["./infer", weights], work, data))

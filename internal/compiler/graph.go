@@ -9,6 +9,7 @@ import (
 )
 
 type Plan struct {
+	ImageInput          string
 	Inputs, Outputs     []string
 	Shapes              map[string][]string
 	Optional            map[string]bool
@@ -218,13 +219,16 @@ func Analyze(m *Model) (plan *Plan, err error) {
 		check(len(p.Optional) == 0, "unsupported optional encoder input")
 		p.Encoder = matchEncoder(p, source, g, sets)
 	} else {
-		for _, v := range inputs {
-			check(v.Type.Tensor.Kind == 1 && len(p.Shapes[v.Name]) == 2, "expected FP32 matrix %q", v.Name)
+		if len(inputs) == 1 && inputs[0].Type.Tensor.Kind == 1 && len(p.Shapes[p.Inputs[0]]) == 4 {
+			p.flattenImage(sets[""])
+		}
+		for i, v := range inputs {
+			check(v.Type.Tensor.Kind == 1 && len(p.Shapes[p.Inputs[i]]) == 2, "expected FP32 matrix %q", v.Name)
 		}
 		for k, t := range p.Constants {
 			check(t.Kind == 1 && (len(t.Dims) == 1 || len(t.Dims) == 2), "expected FP32 vector or matrix %q", k)
 		}
-		p.expandDense(source)
+		p.expandDense(source, sets[""])
 		for i, n := range p.Nodes {
 			op, ok := operators[n.Op]
 			check(ok && n.Domain == "" && len(n.Attr) == 0 && len(n.In) == op.arity && len(n.Out) == 1, "node %d %s::%s (%q): unsupported operator or signature", i, n.Domain, n.Op, n.Out[0])
@@ -233,6 +237,9 @@ func Analyze(m *Model) (plan *Plan, err error) {
 			}
 			a := p.Shapes[n.In[0]]
 			b := p.Shapes[n.In[len(n.In)-1]]
+			if orig := source[n.Out[0]]; orig != nil && orig.Op == "BatchNormalization" {
+				check(len(p.Shapes[orig.In[0]]) == 2, "expected matrix for BatchNormalization")
+			}
 			shape := op.infer(a, b)
 			check(shape != nil, "shape mismatch at %s %q: %v %v", n.Op, n.Out[0], a, b)
 			p.Shapes[n.Out[0]] = shape
