@@ -1,0 +1,9 @@
+//go:build goexperiment.simd && amd64.v4
+
+package model
+
+import "simd/archsimd"
+
+func flatSum[T float32 | int64](x, y tensor[T]) (tensor[T], bool) {
+	return flatBinary(x, y, archsimd.Float32x16.Add, func(a, b float32) float32 { return a + b })
+}

@@ -64,7 +64,11 @@ func output[T scalar](t tensor[T]) tensor[T] {
 }
 func finite[T scalar](t tensor[T]) error {
 	data, _ := any(t.Data).([]float32)
-	for _, f := range data {
+	start := finiteBlocks(data)
+	if start < 0 {
+		return fmt.Errorf("nonfinite value")
+	}
+	for _, f := range data[start:] {
 		if math.Float32bits(f)&0x7f800000 == 0x7f800000 {
 			return fmt.Errorf("nonfinite value")
 		}

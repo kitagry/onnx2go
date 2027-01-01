@@ -2,7 +2,9 @@ package model
 
 func erf(x Tensor) Tensor {
 	y := allocate[float32](x.Shape)
-	for i, z := range x.Data {
+	start := erfBlocks(x.Data, y.Data)
+	for i := start; i < len(x.Data); i++ {
+		z := x.Data[i]
 		a := min(max(z, -z), float32(3.925))
 		var p float32
 		if a <= .921875 {
