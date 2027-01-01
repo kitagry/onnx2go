@@ -110,11 +110,25 @@ func encoderFiles(files map[string][]byte, p *Plan, path string) error {
 		layers = append(layers, w.layer(l))
 	}
 	width, head, eps, binaryName := 256, 64, 1e-5, "model.bin"
-	names := []string{"attention", "batch", "pool", "model", "token"}
+	names := []string{"attention", "batch", "pool", "model", "tokenfile"}
+	if !enc.BGE {
+		names = append(names, "token", "standard")
+	}
 	if enc.Search {
 		width, head, eps, binaryName = 384, 32, 1e-12, "e5.bin"
-		names = append(names, "search", "normalize")
-		if enc.MiniLM {
+		names = append(names, "search")
+		if !enc.BGE {
+			names = append(names, "normalize")
+		}
+		if enc.BGE {
+			names = append(names, "bge", "mlas")
+			license, err := sources.ReadFile("_runtime/LICENSE-onnxruntime")
+			if err != nil {
+				return err
+			}
+			files["LICENSE-onnxruntime"] = license
+			binaryName = "bge.bin"
+		} else if enc.MiniLM {
 			names = append(names, "minilm")
 			binaryName = "minilm.bin"
 		} else {
@@ -151,9 +165,9 @@ func encoderFiles(files map[string][]byte, p *Plan, path string) error {
 	}
 	files["plan_gen.go"] = []byte(plan.String())
 	files["out/"+binaryName] = w.data
-	files["neon_arm64.go"] = kernels(width, head, 4, enc.Search)
-	files["v3_gen.go"] = kernels(width, head, 8, enc.Search)
-	files["v4_gen.go"] = kernels(width, head, 16, enc.Search)
+	files["neon_arm64.go"] = kernels(width, head, 4, enc.Search, enc.BGE)
+	files["v3_gen.go"] = kernels(width, head, 8, enc.Search, enc.BGE)
+	files["v4_gen.go"] = kernels(width, head, 16, enc.Search, enc.BGE)
 	if !enc.Search {
 		library := map[string][]byte{}
 		for name, data := range files {

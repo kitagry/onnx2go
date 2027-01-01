@@ -17,7 +17,7 @@ onnx2go generate model.onnx --output ./internal/search
 onnx2go generate model.onnx --output ./internal/my-model --package mymodel
 ```
 
-Import `example.org/app/internal/search` as `search` or `example.org/app/internal/my-model` as `mymodel`. The last directory name sets the package name unless overridden. Use `--package` for invalid identifiers, Go keywords, `_`, `documentation` or `main`. The directory must still form a valid Go import path outside vendored dependencies. Outside a module, generation creates a standalone module named `model`.
+Import `example.org/app/internal/search` as `search` or `example.org/app/internal/my-model` as `mymodel`. The last directory name sets the package name unless overridden. Use `--package` for invalid identifiers, Go keywords, `_`, `documentation` or `main`. The directory must still form a valid Go import path outside vendored dependencies. Outside a module, generation creates a standalone module named `model` except for BGE, which requires an existing module.
 
 Each package exposes `Input`, `Output` and `Run(ctx, input)` on the loaded model. Field names capitalize words separated by punctuation or underscores. Names without an exported first letter get a `Value` prefix. Collisions get numeric suffixes starting at 2 in graph order.
 
@@ -55,7 +55,7 @@ func infer(ctx context.Context) (search.Tensor, error) {
 
 ## Encoders
 
-Three additional graph patterns generate SIMD packages and commands. The compiler matches data flow, attributes, parameter shapes and shape-building expressions. It accepts reordered nodes and changed finite FP32 parameters. It requires the original input signatures, dynamic batch and sequence dimensions, layer structures, widths and tokenizer files. The rotary classifier uses opset 14 with Microsoft FastGelu 1. E5 uses opset 11 and multilingual MiniLM uses opset 14. Their internal operators are only supported within these patterns.
+The following encoder patterns generate SIMD packages and commands. The compiler matches data flow, attributes, parameter shapes and shape-building expressions. Except for BGE, it accepts reordered nodes and changed finite FP32 parameters. BGE requires the exact ONNX and tokenizer checksums in [models.json](compat/models.json). It requires the original input signatures, dynamic batch and sequence dimensions, layer structures, widths and tokenizer files. The rotary classifier uses opset 14 with Microsoft FastGelu 1. E5 and BGE use opset 11 and multilingual MiniLM uses opset 14. Their internal operators are only supported within these patterns.
 
 Use `Tensor[int64]{Shape: []int{batch, length}, Data: ids}` for `InputIds`, `AttentionMask` and, for search encoders, `TokenTypeIds` (0 or 1). Supply every field. `Run` returns row-major `Tensor[float32]` values with the graph output shape. The classifier returns `Logits` of shape [batch, 1]. Search encoders return `LastHiddenState` of shape [batch, length, 384], including padding positions.
 
@@ -74,8 +74,9 @@ Supply the original files from the indicated revision and export the correspondi
 | hotchpotch/japanese-reranker-xsmall-v2 | `de99fd2f16c7b5df1df1bcc1d9ad2c16d88ce93a` | `MODEL` | `TOKENIZER` |
 | intfloat/multilingual-e5-small | `614241f622f53c4eeff9890bdc4f31cfecc418b3` | `E5_MODEL` | `E5_TOKENIZER` |
 | [sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) | `e8f8c211226b894fcb81acc59f3b34ba3efd5f42` | `MINILM_MODEL` | `MINILM_TOKENIZER` |
+| [BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) | `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a` | `BGE_MODEL` | `BGE_TOKENIZER` |
 
-Export absolute paths. Regenerate existing encoder packages to include the Linux arm64 NEON kernels. All three encoders require Go 1.27's experimental SIMD support at build time. The target selects the kernels at compile time.
+Export absolute paths. Regenerate existing encoder packages to include the Linux arm64 NEON kernels. All encoders require Go 1.27's experimental SIMD support at build time. The target selects the kernels at compile time.
 
 ```sh
 export CGO_ENABLED=0 GOEXPERIMENT=simd
@@ -126,6 +127,28 @@ cp examples/search/testdata/rerank_test.go rank/ranker/
 ```
 
 ## Search
+
+### BGE English retrieval
+
+BGE uses [GoMLX WordPiece](https://github.com/gomlx/go-huggingface/tree/v0.4.58/tokenizers/hftokenizer) (Apache-2.0) and [x/text](https://pkg.go.dev/golang.org/x/text/unicode/norm) (BSD-3-Clause) for CJK compatibility ideographs. The generated math routines adapt [ONNX Runtime MLAS](https://github.com/microsoft/onnxruntime/tree/main/onnxruntime/core/mlas/lib) and include its [MIT license](internal/compiler/_runtime/LICENSE-onnxruntime).
+
+Use an existing, non-vendored Go 1.27 module. Generation leaves `go.mod` and `go.sum` untouched. The CLI checks requirements in the output module and prints a setup command on stderr for missing or older dependencies. For GoMLX v0.4.58 it also checks the indirect requirements of the tokenizer package. It skips active replacements and warns if installing GoMLX would change an active x/text replacement. Review the command before running it, as `go get` can update other requirements.
+
+```sh
+mkdir app
+(cd app && go mod init example.org/app)
+./onnx2go generate "$BGE_MODEL" --output ./app/bge
+(cd app && GOWORK=off go get github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58 golang.org/x/text/unicode/norm@v0.38.0)
+(cd app && go build -mod=readonly -buildvcs=false -o search ./bge/cmd/search)
+echo '{"Query":"capital of France?","Docs":["Cats sleep.","Paris is the capital of France."]}' |
+  app/search -tokenizer "$BGE_TOKENIZER" -weights app/bge/out/bge.bin
+```
+
+For in-process retrieval, import `example.org/app/bge` and create a pool with `NewPool(model, tokenizer, workers)` after `Load` and `TokenizerFrom`. Call `pool.Predict(ctx, Request{Query: query, Docs: docs})`. The first embedding represents the query. The example returns order `[1, 0]` with scores near `[0.2731, 0.7765]`.
+
+`Tokenizer.Tokenize` adds `Represent this sentence for searching relevant passages: ` to the query only. It returns typed inputs with at most 512 tokens per row, including CLS and SEP, right padding and zero token types. `Run` returns all hidden states. `RunTokens` and the pool L2-normalize the CLS vector for each row.
+
+### Multilingual search
 
 ```sh
 ./onnx2go generate "$E5_MODEL" --output ./search --package model
@@ -196,6 +219,41 @@ out/search.test -test.run '^$' -test.bench '^BenchmarkE5$' -test.benchtime=3x -t
 ```
 
 ## Compare with ONNX Runtime
+
+### CPU comparison from Go
+
+Run from the repository root on Linux with Python 3.10+, a C compiler, the [pinned inputs](#inputs) and the CPU shared library from ONNX Runtime 1.32.0. Set `ORT_LIB` to its absolute path. Select eight logical CPUs on separate cores.
+
+```sh
+python3 -m unittest discover -s bench
+CGO_ENABLED=1 GOEXPERIMENT=simd GOAMD64=v3 GOWORK=off OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+  taskset -c 0-7 python3 bench/cpu.py
+```
+
+The script builds a temporary test module with `onnxruntime_go` v1.38.1. Both paths use the same Go tokenizer and FP32 graphs. Core starts at token IDs. Full adds tokenization. Both stop at logits or masked mean, L2-normalized embeddings. ORT includes cgo, tensor wrapping, output copying and Go pooling for search. Go reuses scratch per client. Scores and sorting are outside the timers. Each pair must match IDs, masks and order exactly and pass the [numerical checks](#verification).
+
+One or eight closed-loop clients share one model, with one CPU per client in the affinity set and matching GOMAXPROCS. Each request uses one compute thread. ORT enables all graph optimizations with intra/inter-op threads set to one. Each fresh process checks one result, warms up three times per client and times 104 requests. Four rounds alternate engine order. Each JSON line lists runs and column medians in this order — nearest-rank p50 and p95 (ms), requests/s including output checks, percent within 100 ms, process peak RSS (MiB) and initialization (ms including tokenizer). Generation is timed separately in seconds.
+
+Linux amd64, Go 1.27.3 v3 SIMD, compiler commit `8fddd51`. One synthetic Japanese query and two short documents, repeated with no external queue. Each cell shows **onnx2go / ORT**. All requests finished within 100 ms. Brackets give the range of run p95s.
+
+| Model (batch × padded length) | Clients | Scope | p50 ms | p95 ms [range] | QPS | Peak MiB |
+|---|---:|---|---:|---:|---:|---:|
+| Reranker (2 × 11) | 1 | core | 5.06 / 4.57 | 5.29 [5.2–7.0] / 4.77 [4.7–4.9] | 196.6 / 218.7 | 174 / 308 |
+| Reranker (2 × 11) | 1 | full | 4.91 / 4.72 | 5.18 [5.0–5.4] / 5.05 [4.8–5.5] | 202.0 / 209.9 | 178 / 309 |
+| Reranker (2 × 11) | 8 | core | 5.78 / 5.29 | 7.66 [6.9–7.9] / 5.54 [5.5–7.7] | 1297.1 / 1461.7 | 178 / 306.5 |
+| Reranker (2 × 11) | 8 | full | 5.84 / 5.58 | 8.25 [7.6–11.7] / 10.14 [7.5–13.2] | 1247.0 / 1253.7 | 177 / 307.5 |
+| E5 (3 × 12) | 1 | core | 46.93 / 12.91 | 47.95 [47.8–48.4] / 13.73 [13.3–13.9] | 21.3 / 76.9 | 541 / 938 |
+| E5 (3 × 12) | 1 | full | 46.62 / 13.01 | 49.57 [47.3–61.2] / 14.05 [12.9–15.4] | 21.1 / 76.1 | 541 / 938 |
+| E5 (3 × 12) | 8 | core | 51.32 / 15.26 | 61.99 [54.7–66.6] / 18.11 [17.5–30.6] | 147.2 / 489.5 | 533 / 929.5 |
+| E5 (3 × 12) | 8 | full | 50.28 / 14.60 | 57.20 [54.8–64.8] / 17.55 [16.9–18.4] | 151.0 / 504.8 | 533 / 929 |
+| MiniLM (3 × 10) | 1 | core | 36.16 / 11.10 | 38.33 [36.7–47.2] / 11.86 [11.3–12.4] | 27.3 / 89.4 | 534 / 930.5 |
+| MiniLM (3 × 10) | 1 | full | 37.09 / 11.85 | 39.80 [38.4–46.1] / 13.47 [12.1–14.4] | 26.7 / 82.6 | 530 / 927 |
+| MiniLM (3 × 10) | 8 | core | 42.49 / 13.84 | 51.77 [49.8–53.2] / 24.32 [15.5–27.3] | 177.9 / 501.8 | 519.5 / 916 |
+| MiniLM (3 × 10) | 8 | full | 41.11 / 13.68 | 49.82 [45.8–60.5] / 15.41 [14.2–18.1] | 185.2 / 554.2 | 520 / 916 |
+
+ORT delivered about three times the search throughput with eight clients. The reranker had similar full throughput and overlapping p95 ranges. Go used less peak RSS in every case. Peak RSS includes loading and native allocations. These short batches cannot predict queueing or longer inputs.
+
+### Python comparison
 
 On Linux, install the Python verification dependencies above and set the model, tokenizer and SIMD variables as for generation. Choose one to four CPUs with `taskset`. Use the same request and CPU list for repeat runs.
 

@@ -36,12 +36,13 @@ func (m *Model) Run(ctx context.Context, in Input) (Output, error) {
 {{end}}
 
 func (m *Model) RunTokens(ctx context.Context, s *Scratch, ids, mask []int64, n int) ([]float32, error) {
- {{if .Search}}return unit(m.Mean(ctx,s,ids,mask,n))
+ {{if .Search}}return unit(m.execute(ctx,s,ids,mask,nil,n,false)){{else}}return m.execute(ctx,s,ids,mask,nil,n,false){{end}}
 }
+{{if and .Search (not .BGE)}}
 func (m *Model) Mean(ctx context.Context, s *Scratch, ids, mask []int64, n int) ([]float32, error) {
- {{end}}return m.execute(ctx,s,ids,mask,nil,n,false)
+ return m.execute(ctx,s,ids,mask,nil,n,false)
 }
-
+{{end}}
 func (m *Model) execute(ctx context.Context,s *Scratch,ids,mask,types []int64,n int,raw bool)([]float32,error){
 	if n < 1 || n > maxLength || len(ids) != len(mask) || len(ids) == 0 || len(ids)%n != 0 || len(ids)/n > maxBatch {
 		return nil, errors.New("invalid input shape")
@@ -92,7 +93,7 @@ func (m *Model) execute(ctx context.Context,s *Scratch,ids,mask,types []int64,n 
   }
   return append([]float32(nil), out...), nil
  }
- return meanPool(x, spans, mask, n){{else}}
+ {{if .BGE}}return clsPool(x, spans, mask, n){{else}}return meanPool(x, spans, mask, n){{end}}{{else}}
 	batch := len(spans)
 	for i := range batch {
 		norm(x[i*256:i*256+256], m.end, z[i*256:])

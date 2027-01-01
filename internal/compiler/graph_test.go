@@ -47,37 +47,135 @@ func TestInference(t *testing.T) {
 	}
 }
 
+func TestExternalConstant(t *testing.T) {
+	m := example()
+	n := node("Constant", "w")
+	n.Attr = []*Attribute{{Name: "value", Kind: 4, T: &Tensor{Name: "weights", External: [][]byte{{}}}}}
+	m.Graph.Nodes = append(m.Graph.Nodes, n)
+	if _, err := Analyze(m); err == nil || !strings.Contains(err.Error(), `external tensor "weights"`) {
+		t.Fatalf("external Constant: %v", err)
+	}
+}
+
 func TestEncoders(t *testing.T) {
 	for _, key := range []string{"MODEL", "E5_MODEL"} {
-		path := os.Getenv(key)
-		if path == "" {
-			t.Skip("set MODEL and E5_MODEL")
-		}
-		data, e := os.ReadFile(path)
-		if e != nil {
-			t.Fatal(e)
-		}
-		m, e := Decode(data)
-		if e != nil {
-			t.Fatal(e)
-		}
-		slices.Reverse(m.Graph.Nodes)
-		p, e := Analyze(m)
-		if e != nil {
-			t.Fatal(e)
-		}
-		if p.Encoder == nil || p.Encoder.Search != (key == "E5_MODEL") {
-			t.Fatal(key)
-		}
-		for _, n := range m.Graph.Nodes {
-			if n.Op == "Softmax" {
-				n.Attr[0].I = 0
-				break
+		t.Run(key, func(t *testing.T) { testEncoder(t, key) })
+	}
+}
+
+func testEncoder(t *testing.T, key string) {
+	path := os.Getenv(key)
+	if path == "" {
+		t.Skip("set " + key)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := slices.Clone(m.Graph.Nodes)
+	slices.Reverse(m.Graph.Nodes)
+	p, err := Analyze(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc := p.Encoder
+	if enc == nil || enc.Search != (key == "E5_MODEL") || enc.MiniLM {
+		t.Fatal("unexpected encoder")
+	}
+	op := nodes[4].Op
+	nodes[4].Op = "Unsupported"
+	if _, err := Analyze(m); err == nil {
+		t.Error("accepted unsupported operator")
+	}
+	nodes[4].Op = op
+	for _, n := range nodes {
+		if n.Op == "Softmax" {
+			axis := n.Attr[0].I
+			n.Attr[0].I = 0
+			if _, err := Analyze(m); err == nil {
+				t.Error("accepted invalid softmax axis")
 			}
+			n.Attr[0].I = axis
+			break
 		}
-		if _, e = Analyze(m); e == nil {
-			t.Fatal("invalid softmax")
+	}
+	width, count := 256, 10
+	if enc.Search {
+		width, count = 384, 12
+	}
+	if len(enc.Layers) != count {
+		t.Fatalf("got %d layers, want %d", len(enc.Layers), count)
+	}
+	checkShape := func(name string, rows, cols int) {
+		t.Helper()
+		if got := p.Constants[name].Dims; !slices.Equal(got, []int64{int64(rows), int64(cols)}) {
+			t.Errorf("%s shape %v, want [%d %d]", name, got, rows, cols)
 		}
+	}
+	checkShape(enc.Layers[count-1].Out[0], 4*width, width)
+	if enc.Search {
+		checkShape(enc.Layers[0].In[0], width, 4*width)
+		testE5Edges(t, m, nodes, enc)
+		return
+	}
+	for i, l := range enc.Layers {
+		if l.Local != (i%3 != 0) {
+			t.Errorf("layer %d local = %v", i, l.Local)
+		}
+	}
+	qkv := enc.Layers[0].QKV
+	if len(qkv[0]) != 1 || qkv[1] != nil || qkv[2] != nil {
+		t.Fatalf("unexpected fused QKV: %v", qkv)
+	}
+	checkShape(qkv[0][0], width, 3*width)
+}
+
+func testE5Edges(t *testing.T, m *Model, nodes []*Node, enc *Encoder) {
+	for i, index := range []int{15, 16, 18} {
+		if enc.Fields[i] != nodes[index].In[0] {
+			t.Errorf("wrong embedding %d: %s", i, enc.Fields[i])
+		}
+	}
+	for i, index := range []int{31, 33, 47} {
+		want := []string{nodes[index].In[1], nodes[index+1].In[0]}
+		if got := enc.Layers[0].QKV[i]; !slices.Equal(got, want) {
+			t.Errorf("projection %d: got %v, want %v", i, got, want)
+		}
+	}
+	for _, tc := range []struct {
+		name        string
+		node, input int
+		value       string
+	}{
+		{"residual", 96, 1, nodes[32].Out[0]},
+		{"projection shape", 31, 1, nodes[108].In[1]},
+		{"head shape", 45, 2, nodes[45].In[3]},
+		{"disconnected query", 76, 0, nodes[76].In[1]},
+		{"duplicate embedding role", 16, 1, "input_ids"},
+		{"duplicate table", 16, 0, nodes[15].In[0]},
+		{"mask indices", 18, 1, "attention_mask"},
+		{"unsliced indices", 18, 1, nodes[11].Out[0]},
+		{"position table", 14, 0, nodes[16].In[0]},
+		{"position end", 14, 2, nodes[12].Out[0]},
+		{"position length", 7, 0, "attention_mask"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := nodes[tc.node].In
+			old := in[tc.input]
+			in[tc.input] = tc.value
+			defer func() { in[tc.input] = old }()
+			if _, err := Analyze(m); err == nil {
+				t.Error("accepted invalid edge")
+			}
+		})
+	}
+	nodes[15].In[1], nodes[16].In[1] = nodes[16].In[1], nodes[15].In[1]
+	if _, err := Analyze(m); err == nil {
+		t.Error("accepted swapped embedding indices")
 	}
 }
 
