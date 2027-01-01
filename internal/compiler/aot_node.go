@@ -105,9 +105,10 @@ func (a *aotGenerator) node(i int, n *Node) {
 		if n.Op == "Div" && k == 1 && a.normalized[n.Out[0]] {
 			op = "divForErf"
 			fn = op
+		} else {
+			a.sources["binary"] = true
+			a.sources["broadcast"] = true
 		}
-		a.sources["binary"] = true
-		a.sources["broadcast"] = true
 	case "Where":
 		arity(3)
 		k = kind(1)

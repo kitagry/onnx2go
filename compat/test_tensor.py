@@ -108,7 +108,7 @@ class TestTensor(unittest.TestCase):
             (root / "go.mod").write_text("module example.org/client\n\ngo 1.27.0\n")
             subprocess.run(["go", "run", "./cmd/onnx2go", "generate", root / "test.onnx",
                             "--aot", "--output", root / "net"], cwd=ROOT, check=True)
-            for op in ("add", "mul", "erf", "finite"):
+            for op in ("add", "mul", "erf", "finite", "layerNormalization"):
                 self.assertTrue((root / "net" / (op + "_amd64.go")).is_file(), op)
             (root / "net/limits_test.go").write_text('''package net
 import ("math";"testing")
@@ -177,6 +177,57 @@ func TestBroadcastRuns(t *testing.T){
   }
  }
 }
+func TestVarianceRounding(t *testing.T){
+ row:=make([]float32,16)
+ row[0],row[8]=0x1p-30,1+0x1p-12
+ squares,n:=squaredDeviations(row,0)
+ d:=float64(row[8])
+ want:=float32(math.FMA(d,d,0x1p-60))
+ if n!=0&&(n!=16||squares[0]!=want){t.Fatal(n,squares[0],want)}
+}
+func TestNormalization(t *testing.T){
+ for _,n:=range []int{1,7,8,15,16,17,31,32,4095,4096,4097,4112}{
+  x:=allocate[float32]([]int{2,n})
+  scale:=allocate[float32]([]int{n})
+  bias:=allocate[float32]([]int{n})
+  for i:=range n{
+   x.Data[i]=float32(i%113-51)/19
+   x.Data[i+n]=float32(1-2*(i%2))*2e19
+   scale.Data[i]=float32(i%13-6)/7
+   bias.Data[i]=float32(i%5-2)/3
+  }
+  for _,b:=range []Tensor{bias,{}, {[]int{2,1},[]float32{.3,-.2}}}{
+   got:=layerNormalization(x,scale,b,-1,1e-5)
+   for r:=range 2{
+    row:=x.Data[r*n:][:n]
+    var sum float64
+    for _,v:=range row{sum+=float64(v)}
+    mean:=float32(sum/float64(n))
+    var lanes [8]float32
+    var sq float64
+    for j,v:=range row{
+     delta:=float64(v-mean)
+     lanes[j%8]=float32(math.FMA(delta,delta,float64(lanes[j%8])))
+     d:=float64(v)-float64(mean)
+     sq+=d*d
+    }
+    a:=(lanes[0]+lanes[4])+(lanes[2]+lanes[6])
+    c:=(lanes[1]+lanes[5])+(lanes[3]+lanes[7])
+    variance:=(a+c)/float32(n)+1e-5
+    inv:=1/float32(math.Sqrt(float64(variance)))
+    for j,v:=range row{
+     z:=(v-mean)*inv
+     if n>4096||math.IsInf(float64(variance),0){
+      z=float32((float64(v)-float64(mean))*(1/math.Sqrt(sq/float64(n)+float64(float32(1e-5)))))
+     }
+     want:=float32(z*scale.Data[j])
+     if len(b.Shape)==1{want+=b.Data[j]}else if b.Data!=nil{want+=b.Data[r]}
+     if got.Data[r*n+j]!=want{t.Fatal(n,r,j,got.Data[r*n+j],want)}
+    }
+   }
+  }
+ }
+}
 func TestLimits(t *testing.T){
  left:=Tensor{[]int{1,258},make([]float32,258)}
  copy(left.Data[255:],[]float32{1e10,-1e10,1})
@@ -215,16 +266,7 @@ func TestLimits(t *testing.T){
  }
 }
 ''')
-            subprocess.run(["go", "test", "./net"], cwd=root, check=True,
-                           env=dict(os.environ, GOWORK="off", GOFLAGS="-buildvcs=false"))
-            env = dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="-buildvcs=false",
-                       GOOS="linux", GOARCH="amd64", GOAMD64="v4", GOEXPERIMENT="simd")
-            subprocess.run(["go", "test", "-c", "-o", "tensor.test", "./net"],
-                           cwd=root, check=True, env=env)
-            info = Path("/proc/cpuinfo")
-            flags = {"avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"}
-            if info.exists() and flags.issubset(info.read_text().split()):
-                subprocess.run(["./tensor.test"], cwd=root, check=True)
+            self.check_kernels(root)
             code = '''package main
 import ("context";"encoding/binary";"os";"example.org/client/net")
 func write(x any){if err:=binary.Write(os.Stdout,binary.LittleEndian,x);err!=nil{panic(err)}}
@@ -248,6 +290,53 @@ func main(){
                     np.testing.assert_allclose(data, ref.ravel(), rtol=1e-5, atol=1e-6)
                     result = result[data.nbytes:]
             self.assertFalse(result)
+
+    def check_kernels(self, root):
+        subprocess.run(["go", "test", "./net"], cwd=root, check=True,
+                       env=dict(os.environ, GOWORK="off", GOFLAGS="-buildvcs=false"))
+        env = dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="-buildvcs=false",
+                   GOOS="linux", GOARCH="amd64", GOAMD64="v4", GOEXPERIMENT="simd")
+        subprocess.run(["go", "test", "-c", "-o", "tensor.test", "./net"],
+                       cwd=root, check=True, env=env)
+        info = Path("/proc/cpuinfo")
+        flags = {"avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"}
+        if info.exists() and flags.issubset(info.read_text().split()):
+            subprocess.run(["./tensor.test"], cwd=root, check=True)
+
+    def test_private_erf_scale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            net = root / "net"
+            (root / "go.mod").write_text("module example.org/client\n\ngo 1.27.0\n")
+            nodes = [h.make_node("Div", ["x", "scale"], ["q"]),
+                     h.make_node("Erf", ["q"], ["e"]),
+                     h.make_node("Neg", ["e"], ["y"])]
+            graph = h.make_graph(nodes, "test", [h.make_tensor_value_info("x", 1, ["n"])],
+                                 [h.make_tensor_value_info("y", 1, ["n"])],
+                                 [h.make_tensor("scale", 1, [], [np.sqrt(2)])])
+            model = h.make_model(graph, opset_imports=[h.make_opsetid("", 18)], ir_version=9)
+            onnx.checker.check_model(model)
+            onnx.save(model, root / "test.onnx")
+            subprocess.run(["go", "run", "./cmd/onnx2go", "generate", root / "test.onnx",
+                            "--aot", "--output", net], cwd=ROOT, check=True)
+            for name in ("binary", "broadcast", "mul", "div", "layerNormalization_amd64"):
+                self.assertFalse((net / (name + ".go")).exists(), name)
+            self.assertTrue((net / "divForErf_amd64.go").exists())
+            (net / "scale_test.go").write_text('''package net
+import ("math";"testing")
+func TestScale(t *testing.T){
+ d:=Tensor{nil,[]float32{math.Sqrt2}}
+ for _,n:=range []int{1,15,16,17,63,4097}{
+  x:=allocate[float32]([]int{n})
+  for i:=range n{x.Data[i]=float32(i-12)/7}
+  y:=divForErf(x,d)
+  for i,v:=range x.Data{
+   if y.Data[i]!=v*(1/d.Data[0]){t.Fatal(n,i,v,y.Data[i])}
+  }
+ }
+}
+''')
+            self.check_kernels(root)
 
     def test_unary_boundaries(self):
         values = np.array([0, 0.921875, 0.921876, 3.925, 4, np.pi/2, 8191, 8192,
@@ -282,7 +371,7 @@ func main(){
                 got = np.frombuffer(result, "<f4").reshape(x.shape)
                 self.assertTrue(np.isfinite(got).all() and np.isfinite(ref).all())
                 np.testing.assert_allclose(got, ref, rtol=1e-5, atol=1e-6)
-                for op in ("add", "mul", "erf", "flat"):
+                for op in ("add", "mul", "erf", "flat", "layerNormalization", "divForErf"):
                     for suffix in ("_amd64.go", "_default.go"):
                         self.assertEqual((net / (op + suffix)).exists(), op == "erf" and name == "Erf")
                 license_file = net / "LICENSE-onnxruntime"
