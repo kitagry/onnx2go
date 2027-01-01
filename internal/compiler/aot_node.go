@@ -1,0 +1,306 @@
+package compiler
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+)
+
+func (a *aotGenerator) node(i int, n *Node) {
+	if n.Op == "LayerNormalization" && len(n.Out) <= 3 {
+		for len(n.Out) > 1 && n.Out[len(n.Out)-1] == "" {
+			n.Out = n.Out[:len(n.Out)-1]
+		}
+	}
+	check(n.Domain == "" && len(n.Out) > 0 && (len(n.Out) == 1 || n.Op == "Split"), "unsupported node %d %s", i, n.Op)
+	attrs := map[string]*Attribute{}
+	for _, v := range n.Attr {
+		check(attrs[v.Name] == nil, "duplicate attribute")
+		attrs[v.Name] = v
+	}
+	attr := func(name string, k int32) *Attribute {
+		v := attrs[name]
+		delete(attrs, name)
+		check(v != nil && v.Kind == k, "invalid %s attribute %s", n.Op, name)
+		return v
+	}
+	integer := func(name string, d int64) int64 {
+		if attrs[name] == nil {
+			return d
+		}
+		return attr(name, 2).I
+	}
+	var args []string
+	var inputs []aotValue
+	in := n.In
+	if (n.Op == "Squeeze" && len(in) == 2 || n.Op == "LayerNormalization" && len(in) == 3) && in[len(in)-1] == "" {
+		in = in[:len(in)-1]
+	}
+	if n.Op == "Slice" && len(in) <= 5 {
+		for len(in) > 3 && in[len(in)-1] == "" {
+			in = in[:len(in)-1]
+		}
+	}
+	for j, k := range in {
+		if n.Op == "Slice" && j == 3 && k == "" {
+			inputs = append(inputs, aotValue{kind: 7})
+			args = append(args, "IntTensor{Shape:[]int{1},Data:[]int64{0}}")
+			continue
+		}
+		x := a.lookup(k)
+		inputs = append(inputs, x)
+		args = append(args, x.expr)
+	}
+	arity := func(count int) { check(len(inputs) == count, "invalid %s arity at %d", n.Op, i) }
+	kind := func(j int) int32 { return inputs[j].kind }
+	types := func(ks ...int32) {
+		arity(len(ks))
+		for j, k := range ks {
+			check(kind(j) == k, "invalid %s input %d", n.Op, j)
+		}
+	}
+	var k int32
+	var shape []int
+	if len(inputs) > 0 {
+		k = kind(0)
+	}
+	check(n.Op != "", "empty operator")
+	op := strings.ToLower(n.Op[:1]) + n.Op[1:]
+	lastAxis := func() string {
+		d := integer("axis", -1)
+		shape = inputs[0].shape
+		check(shape == nil || len(shape) > 0 && (d == -1 || d == int64(len(shape)-1)), "expected last axis at node %d", i)
+		return fmt.Sprint(d)
+	}
+	fn := op
+	switch n.Op {
+	case "Constant":
+		arity(0)
+		x, ok := a.constants[attr("value", 4).T]
+		check(ok && len(attrs) == 0, "invalid Constant")
+		a.define(n.Out[0], x)
+		return
+	case "MatMul":
+		types(1, 1)
+		l, r := inputs[0].shape, inputs[1].shape
+		if l != nil && r != nil {
+			check(len(l) >= 2 && len(r) >= 2 && (l[len(l)-1] <= 0 || r[len(r)-2] <= 0 || l[len(l)-1] == r[len(r)-2]), "MatMul shape mismatch at node %d", i)
+			batch := broadcastShape(l[:len(l)-2], r[:len(r)-2])
+			shape = append(batch, l[len(l)-2], r[len(r)-1])
+		}
+		a.sources["broadcast"] = true
+	case "Add", "Sub", "Mul", "Div", "Equal", "LessOrEqual":
+		types(k, k)
+		shape = broadcastShape(inputs[0].shape, inputs[1].shape)
+		check(k == 1 || k == 7, "unsupported %s type", n.Op)
+		if n.Op == "Equal" || n.Op == "LessOrEqual" {
+			k = 9
+		}
+		if n.Op == "Div" && k == 1 && a.normalized[n.Out[0]] {
+			op = "divForErf"
+			fn = op
+		}
+		a.sources["binary"] = true
+		a.sources["broadcast"] = true
+	case "Where":
+		arity(3)
+		k = kind(1)
+		types(9, k, k)
+		a.sources["broadcast"] = true
+	case "Relu", "Erf", "Cos", "Sin", "Neg", "Sqrt":
+		types(1)
+		shape = inputs[0].shape
+	case "Abs":
+		types(7)
+	case "Not":
+		types(9)
+	case "Shape":
+		arity(1)
+		k = 7
+	case "Cast":
+		arity(1)
+		target := integer("to", 0)
+		typ := map[int64]string{1: "float32", 7: "int64", 9: "bool"}[target]
+		check(typ != "", "unsupported Cast type")
+		fn += "[" + typ + "]"
+		k = int32(target)
+	case "Gather":
+		types(k, 7)
+		check(integer("axis", 0) == 0, "unsupported Gather axis")
+	case "Range":
+		types(7, 7, 7)
+		op = "sequence"
+		fn = op
+	case "ConstantOfShape":
+		types(7)
+		if attrs["value"] == nil {
+			k = 1
+			args = append(args, "Tensor{Shape:[]int{1},Data:[]float32{0}}")
+		} else {
+			x, ok := a.constants[attr("value", 4).T]
+			check(ok && slices.Equal(x.shape, []int{1}), "invalid ConstantOfShape")
+			args = append(args, x.expr)
+			k = x.kind
+		}
+		a.sources["dims"] = true
+	case "Expand":
+		types(k, 7)
+		a.sources["dims"] = true
+		a.sources["broadcast"] = true
+	case "Reshape":
+		types(k, 7)
+		check(integer("allowzero", 0) == 0, "unsupported Reshape allowzero")
+	case "Unsqueeze", "Squeeze":
+		if n.Op == "Squeeze" && len(inputs) == 1 {
+			args = append(args, "IntTensor{}")
+		} else {
+			types(k, 7)
+		}
+		a.sources["axis"] = true
+	case "Slice":
+		check(len(inputs) >= 3 && len(inputs) <= 5, "invalid Slice arity")
+		for _, v := range inputs[1:] {
+			check(v.kind == 7, "invalid Slice argument")
+		}
+		a.sources["axis"] = true
+	case "Concat":
+		check(len(inputs) > 0, "empty Concat")
+		for _, x := range inputs {
+			check(x.kind == k, "Concat type mismatch")
+		}
+		args = append([]string{fmt.Sprint(attr("axis", 2).I)}, args...)
+		a.sources["axis"] = true
+	case "Split":
+		types(k, 7)
+		args = append(args, fmt.Sprint(integer("axis", 0)), fmt.Sprint(len(n.Out)))
+		a.sources["axis"] = true
+	case "Transpose":
+		if attrs["perm"] == nil {
+			args = append(args, "nil")
+		} else {
+			perm := attr("perm", 7).Ints
+			check(len(perm) > 0, "empty permutation")
+			args = append(args, fmt.Sprintf("%#v", perm))
+		}
+		arity(1)
+	case "Softmax":
+		types(1)
+		args = append(args, lastAxis())
+	case "LayerNormalization":
+		check(integer("stash_type", 1) == 1, "unsupported LayerNormalization stash_type")
+		a.sources["broadcast"] = true
+		if len(inputs) == 2 {
+			types(1, 1)
+			args = append(args, "Tensor{}")
+		} else {
+			types(1, 1, 1)
+		}
+		args = append(args, lastAxis())
+		eps := float32(1e-5)
+		if attrs["epsilon"] != nil {
+			eps = attr("epsilon", 1).F
+		}
+		check(eps > 0 && !math.IsInf(float64(eps), 0), "invalid epsilon")
+		args = append(args, fmt.Sprint(eps))
+	default:
+		panic(invalid(fmt.Sprintf("unsupported operator %q at node %d", n.Op, i)))
+	}
+	check(len(attrs) == 0, "unsupported %s attributes", n.Op)
+	a.sources[op] = true
+	name := fmt.Sprintf("v%d", i)
+	fmt.Fprintf(&a.code, "if err:=ctx.Err();err!=nil{return Output{},err}\n%s:=%s(%s)\n", name, fn, strings.Join(args, ","))
+	for j, key := range n.Out {
+		expr := name
+		if n.Op == "Split" {
+			expr += fmt.Sprintf("[%d]", j)
+		}
+		a.define(key, aotValue{expr, k, shape})
+		if k == 1 {
+			fmt.Fprintf(&a.code, "if err:=finite(%s);err!=nil{return Output{},err}\n", expr)
+		}
+	}
+}
+
+// Match MLAS rounding only for private normalization values that cannot reach a discrete or domain-sensitive operation.
+func erfInputs(g *Graph) map[string]bool {
+	uses := map[string]int{}
+	divisions := map[string]int{}
+	public := map[string]bool{}
+	for _, v := range g.Outputs {
+		public[v.Name] = true
+	}
+	constants := map[string]*Tensor{}
+	for _, t := range g.Weights {
+		constants[t.Name] = t
+	}
+	for _, n := range g.Nodes {
+		if n.Op == "Div" && len(n.In) == 2 {
+			divisions[n.In[0]]++
+		}
+		for _, k := range n.In {
+			uses[k]++
+		}
+		if n.Op == "Constant" && len(n.Out) == 1 && len(n.Attr) == 1 {
+			constants[n.Out[0]] = n.Attr[0].T
+		}
+	}
+	sensitive := map[string]bool{}
+	candidates := map[string]bool{}
+	selected := map[string]bool{}
+	for _, n := range slices.Backward(g.Nodes) {
+		if n.Op == "Shape" {
+			continue
+		}
+		if n.Op == "Div" && len(n.In) == 2 {
+			sensitive[n.In[1]] = true
+		}
+		strict := n.Op == "Sqrt" || n.Op == "Equal" || n.Op == "LessOrEqual" || n.Op == "Cast"
+		for _, out := range n.Out {
+			strict = strict || sensitive[out]
+		}
+		if strict {
+			for _, k := range n.In {
+				sensitive[k] = true
+			}
+			continue
+		}
+		if n.Op == "Erf" && len(n.In) == 1 && len(n.Out) == 1 && !public[n.Out[0]] {
+			k := n.In[0]
+			candidates[k] = uses[k] == 1 && !public[k]
+		}
+		if n.Op == "Div" && len(n.In) == 2 && len(n.Out) == 1 && candidates[n.Out[0]] && divisions[n.In[0]] == 1 {
+			t := constants[n.In[1]]
+			if t != nil && t.Kind == 1 && len(t.Dims) == 0 && t.float(0) == float32(math.Sqrt2) {
+				selected[n.Out[0]] = true
+			}
+		}
+	}
+	return selected
+}
+
+func broadcastShape(a, b []int) []int {
+	if a == nil || b == nil {
+		return nil
+	}
+	if len(a) < len(b) {
+		a, b = b, a
+	}
+	shape := slices.Clone(a)
+	for j, y := range b {
+		i := len(a) - len(b) + j
+		x := a[i]
+		switch {
+		case x == y || y == 1:
+		case x == 1:
+			shape[i] = y
+		case x > 0 && y > 0:
+			panic(invalid("incompatible broadcast"))
+		case x <= 0 && y <= 0:
+			shape[i] = 0
+		case y > 0:
+			shape[i] = y
+		}
+	}
+	return shape
+}

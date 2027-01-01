@@ -1,17 +1,16 @@
 package model
 
-import "fmt"
-
-func add(a, b Tensor) (Tensor, error) {
-	if len(a.Shape) < len(b.Shape) || len(a.Data) < len(b.Data) {
-		a, b = b, a
+func add[T float32 | int64](x, y tensor[T]) tensor[T] {
+	if len(x.Shape) == 2 && len(y.Shape) <= 2 || len(y.Shape) == 2 && len(x.Shape) <= 2 {
+		s := broadcast(x.Shape, y.Shape)
+		contiguous := func(t tensor[T]) bool { return len(t.Data) == 1 || t.Shape[len(t.Shape)-1] == s[1] }
+		if contiguous(x) && contiguous(y) {
+			z := allocate[T](s)
+			for i := range z.Data {
+				z.Data[i] = x.Data[i%len(x.Data)] + y.Data[i%len(y.Data)]
+			}
+			return z
+		}
 	}
-	if len(a.Shape) != 2 || a.Shape[1] != b.Shape[len(b.Shape)-1] || len(b.Data) != len(a.Data) && len(b.Data) != a.Shape[1] {
-		return Tensor{}, fmt.Errorf("invalid Add shape")
-	}
-	y := make([]float32, len(a.Data))
-	for i, x := range a.Data {
-		y[i] = x + b.Data[i%len(b.Data)]
-	}
-	return Tensor{a.Shape, y}, nil
+	return binaryOp(x, y, func(a, b T) T { return a + b })
 }

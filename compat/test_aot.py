@@ -47,8 +47,9 @@ class TestAOT(unittest.TestCase):
                 self.assertGreater(code.rindex("ctx.Err()"), code.rindex(":= add("))
                 self.assertGreater(code.rindex("ctx.Err()"), code.rindex(":= relu("))
                 for op in ("matMul", "add", "relu"):
-                    self.assertEqual(code.count(op + "("), 2)
-                for unused in ("func mul(", "func softmax(", "onnx2go/runtime", "Step{"):
+                    self.assertEqual(code.count("func " + op), 1)
+                    self.assertEqual(code.count(":= " + op + "("), 1)
+                for unused in ("func mul", "func softmax(", "onnx2go/runtime", "Step{"):
                     self.assertNotIn(unused, code)
                 (root / "main.go").write_text('''package main
 import ("context"; "math"; "example.org/client/net"; "encoding/binary"; "os")
@@ -81,19 +82,23 @@ func main(){
                 np.testing.assert_array_equal(np.frombuffer(got, "<f4"), np.concatenate(expected).ravel())
 
     def test_invalid(self):
-        for cause in ("unsupported", "missing", "duplicate", "shape", "unreachable", "dimension", "flags"):
+        for cause in ("unsupported", "missing", "duplicate", "shape", "axis", "broadcast", "unreachable", "dimension", "flags"):
             with self.subTest(cause=cause), tempfile.TemporaryDirectory() as tmp:
                 model = graph(False)
                 nodes = model.graph.node
                 flags = ["--aot"]
                 if cause == "unsupported":
-                    nodes[-1].op_type = "Sin"
+                    nodes[-1].op_type = "Tan"
                 elif cause == "missing":
                     nodes[0].input[0] = "unknown"
                 elif cause == "duplicate":
                     nodes[0].output[0] = "x"
                 elif cause == "shape":
                     model.graph.input[0].type.tensor_type.shape.dim[1].dim_value = 3
+                elif cause == "axis":
+                    nodes[-1].CopyFrom(h.make_node("Softmax", ["a"], ["y"], axis=0))
+                elif cause == "broadcast":
+                    model.graph.initializer[1].CopyFrom(h.make_tensor("b", 1, [3], [1, 2, 3]))
                 elif cause == "unreachable":
                     nodes.append(h.make_node("Add", ["x", "x"], ["unused"]))
                 elif cause == "dimension":
@@ -123,14 +128,14 @@ func main(){
             code = "\n".join(p.read_text() for p in (root / "net").rglob("*.go"))
             self.assertIn("func relu(", code)
             self.assertNotIn("func matMul(", code)
-            self.assertNotIn("func add(", code)
+            self.assertNotIn("func add", code)
             subprocess.run(["go", "build", "."], cwd=root / "net", check=True,
                            env=dict(os.environ, GOWORK="off", GOPROXY="off", GOFLAGS="-buildvcs=false"))
 
     def test_large_product(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            x = h.make_tensor_value_info("x", 1, ["M", 1])
+            x = h.make_tensor_value_info("x", 1, ["M", "K"])
             w = h.make_tensor_value_info("w", 1, [1, "N"])
             y = h.make_tensor_value_info("y", 1, ["M", "N"])
             nodes = [h.make_node("MatMul", ["x", "w"], ["y"])]

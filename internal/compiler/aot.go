@@ -45,6 +45,21 @@ func GenerateAOT(raw []byte, dir string, override *string) (err error) {
 	if root == "" {
 		files["go.mod"] = []byte("module model\n\ngo 1.27.0\n")
 	}
+	if a.sources["cos"] || a.sources["sin"] {
+		src, err := sources.ReadFile("_runtime/rope.go")
+		if err != nil {
+			return err
+		}
+		files["rope.go"] = []byte(strings.Replace(string(src), "package main", "package "+pkg, 1))
+	}
+	if a.sources["erf"] || a.sources["softmax"] {
+		license, err := sources.ReadFile("_runtime/LICENSE-onnxruntime")
+		if err != nil {
+			return err
+		}
+		files["LICENSE-onnxruntime"] = license
+		a.sources["exponential"] = true
+	}
 	for name := range a.sources {
 		src, err := aotFiles.ReadFile("_aot/" + name + ".go")
 		if err != nil {
@@ -62,14 +77,18 @@ func GenerateAOT(raw []byte, dir string, override *string) (err error) {
 
 type aotValue struct {
 	expr  string
+	kind  int32
 	shape []int
 }
 type aotGenerator struct {
-	values  map[string]aotValue
-	symbols map[string]int
-	sources map[string]bool
-	code    strings.Builder
-	data    []byte
+	normalized map[string]bool
+	values     map[string]aotValue
+	symbols    map[string]int
+	sources    map[string]bool
+	code       strings.Builder
+	data       []byte
+	counts     [8]int
+	constants  map[*Tensor]aotValue
 }
 
 func (a *aotGenerator) define(name string, v aotValue) {
@@ -84,8 +103,8 @@ func (a *aotGenerator) lookup(name string) aotValue {
 }
 func (a *aotGenerator) shape(v *Value) []int {
 	ds := dimensions(v)
-	check(v.Type.Optional == nil && v.Type.Tensor.Kind == 1 && len(ds) == 2, "expected FP32 matrix %q", v.Name)
-	var shape []int
+	check(v.Type.Optional == nil, "unsupported optional %q", v.Name)
+	shape := []int{}
 	for i, d := range ds {
 		var n int
 		if size := v.Type.Tensor.Shape.Dims[i].Size; size != nil {
@@ -109,56 +128,119 @@ func (a *aotGenerator) fields(typ string, vs []*Value) []string {
 	}
 	fields := fieldNames(names)
 	fmt.Fprintf(&a.code, "type %s struct{\n", typ)
-	for _, f := range fields {
-		fmt.Fprintf(&a.code, "%s Tensor\n", f)
+	for i, f := range fields {
+		v := vs[i]
+		check(v.Type != nil && v.Type.Tensor != nil, "missing tensor type")
+		fmt.Fprintf(&a.code, "%s %s\n", f, tensorName(v.Type.Tensor.Kind))
 	}
 	a.code.WriteString("}\n")
 	return fields
 }
-func (a *aotGenerator) generate(g *Graph) {
-	inputs := a.fields("Input", g.Inputs)
-	outputs := a.fields("Output", g.Outputs)
+func tensorName(k int32) string {
+	switch k {
+	case 1:
+		return "Tensor"
+	case 7:
+		return "IntTensor"
+	case 9:
+		return "BoolTensor"
+	}
+	panic(invalid(fmt.Sprintf("unsupported tensor type %d", k)))
+}
+
+func (a *aotGenerator) weights(g *Graph) {
+	var tensors []*Tensor
+	tensors = append(tensors, g.Weights...)
+	for _, n := range g.Nodes {
+		for _, attr := range n.Attr {
+			if attr.T != nil {
+				tensors = append(tensors, attr.T)
+			}
+		}
+	}
+	a.constants = map[*Tensor]aotValue{}
+	var count int
+	for _, t := range tensors {
+		count += len(t.Raw)
+	}
+	a.data = make([]byte, 0, count)
 	c := &a.code
-	c.WriteString("func weights(data []float32)Program{return Program{[]Tensor{\n")
-	for i, t := range g.Weights {
+	c.WriteString("func weights(data []float32,raw []byte)Program{var p Program\n")
+	slices.SortStableFunc(tensors, func(a, b *Tensor) int { return int(a.Kind) - int(b.Kind) })
+	floatCount := 0
+	for _, t := range tensors {
 		validateTensor(t)
-		check(t.Kind == 1 && len(t.Dims) >= 1 && len(t.Dims) <= 2, "unsupported weight %q", t.Name)
-		var shape []int
+		check(t.Kind == 1 || t.Kind == 7, "unsupported constant type")
+		shape := []int{}
 		size := 1
 		for _, d := range t.Dims {
 			shape = append(shape, int(d))
 			size *= int(d)
 		}
-		start := len(a.data) / 4
-		for j := range size {
-			a.data = binary.LittleEndian.AppendUint32(a.data, math.Float32bits(t.float(j)))
+		start := len(a.data)
+		if len(t.Raw) > 0 {
+			a.data = append(a.data, t.Raw...)
+		} else if t.Kind == 1 {
+			for _, x := range t.Floats {
+				a.data = binary.LittleEndian.AppendUint32(a.data, math.Float32bits(x))
+			}
+		} else {
+			for _, x := range t.Ints {
+				a.data = binary.LittleEndian.AppendUint64(a.data, uint64(x))
+			}
 		}
-		fmt.Fprintf(c, "{%#v,data[%d:%d]},\n", shape, start, start+size)
-		a.define(t.Name, aotValue{fmt.Sprintf("p.weights[%d]", i), shape})
+		field := "weights"
+		if t.Kind == 1 {
+			floatCount += size
+			fmt.Fprintf(c, "p.weights=append(p.weights,Tensor{%#v,data[%d:%d]})\n", shape, start/4, start/4+size)
+		} else {
+			field = "ints"
+			a.sources["integer"] = true
+			fmt.Fprintf(c, "p.ints=append(p.ints,IntTensor{%#v,integers(raw[%d:%d])})\n", shape, start, len(a.data))
+		}
+		v := aotValue{fmt.Sprintf("p.%s[%d]", field, a.counts[t.Kind]), t.Kind, shape}
+		a.counts[t.Kind]++
+		a.constants[t] = v
 	}
-	fmt.Fprintf(c, `}}}
- func(p Program)Run(ctx context.Context,in Input)(Output,error){
- if len(p.weights)!=%d{return Output{},fmt.Errorf("unloaded model")}
+	for _, t := range g.Weights {
+		a.define(t.Name, a.constants[t])
+	}
+	fmt.Fprintf(c, "return p}\nconst floatCount=%d\n", floatCount)
+}
+func (a *aotGenerator) generate(g *Graph) {
+	inputs := a.fields("Input", g.Inputs)
+	outputs := a.fields("Output", g.Outputs)
+	a.weights(g)
+	c := &a.code
+	fmt.Fprintf(c, `
+ func(p Program)Run(ctx context.Context,in Input)(result Output,err error){
+ defer func(){if v:=recover();v!=nil{if msg,ok:=v.(invalid);ok{err=fmt.Errorf("%%s",msg)}else{panic(v)}}}()
+ if len(p.weights)!=%d||len(p.ints)!=%d{return Output{},fmt.Errorf("unloaded model")}
  if err:=ctx.Err();err!=nil{return Output{},err}
  dims:=map[int]int{}
- `, len(g.Weights))
+ `, a.counts[1], a.counts[7])
 	for i, v := range g.Inputs {
-		x := aotValue{"in." + inputs[i], a.shape(v)}
+		x := aotValue{"in." + inputs[i], v.Type.Tensor.Kind, a.shape(v)}
 		a.define(v.Name, x)
 		fmt.Fprintf(c, "if err:=validate(%s,%#v,dims);err!=nil{return Output{},err}\n", x.expr, x.shape)
 	}
+	a.normalized = erfInputs(g)
 	for i, n := range g.Nodes {
 		a.node(i, n)
 	}
 	c.WriteString("if err:=ctx.Err();err!=nil{return Output{},err}\nvar out Output\n")
+	needed := map[string]bool{}
 	for i, v := range g.Outputs {
 		x := a.lookup(v.Name)
 		shape := a.shape(v)
-		check(slices.Equal(x.shape, shape), "output shape mismatch %q", v.Name)
+		check(x.kind == v.Type.Tensor.Kind, "output type mismatch %q", v.Name)
+		if x.shape != nil {
+			check(len(x.shape) == len(shape), "output rank mismatch %q", v.Name)
+			for j, d := range shape {
+				check(d < 0 || x.shape[j] <= 0 || d == x.shape[j], "output shape mismatch %q", v.Name)
+			}
+		}
 		fmt.Fprintf(c, "if err:=validate(%s,%#v,dims);err!=nil{return Output{},err}\nout.%s=output(%s)\n", x.expr, shape, outputs[i], x.expr)
-	}
-	needed := map[string]bool{}
-	for _, v := range g.Outputs {
 		needed[v.Name] = true
 	}
 	for i, n := range slices.Backward(g.Nodes) {
@@ -168,31 +250,4 @@ func (a *aotGenerator) generate(g *Graph) {
 		}
 	}
 	c.WriteString("return out,nil}\n")
-}
-func (a *aotGenerator) node(i int, n *Node) {
-	check(n.Domain == "" && len(n.Out) == 1 && len(n.Attr) == 0, "unsupported node %d %s", i, n.Op)
-	arity := map[string]int{"MatMul": 2, "Add": 2, "Relu": 1}[n.Op]
-	check(arity != 0 && len(n.In) == arity, "unsupported operator or arity at node %d %s", i, n.Op)
-	var args []string
-	for _, k := range n.In {
-		args = append(args, a.lookup(k).expr)
-	}
-	shape := a.lookup(n.In[0]).shape
-	switch n.Op {
-	case "MatMul":
-		b := a.lookup(n.In[1]).shape
-		check(len(shape) == 2 && len(b) == 2 && shape[1] == b[0], "MatMul shape mismatch at node %d", i)
-		shape = []int{shape[0], b[1]}
-	case "Add":
-		b := a.lookup(n.In[1]).shape
-		if len(shape) < len(b) || len(shape) == 2 && shape[0] == 1 && len(b) == 2 {
-			shape, b = b, shape
-		}
-		check(len(shape) == 2 && (slices.Equal(shape, b) || slices.Equal(shape[1:], b) || len(b) == 2 && b[0] == 1 && b[1] == shape[1]), "Add shape mismatch at node %d", i)
-	}
-	op := strings.ToLower(n.Op[:1]) + n.Op[1:]
-	a.sources[op] = true
-	name := fmt.Sprintf("v%d", i)
-	a.define(n.Out[0], aotValue{name, shape})
-	fmt.Fprintf(&a.code, "if err:=ctx.Err();err!=nil{return Output{},err}\n%s,err:=%s(%s)\nif err!=nil{return Output{},err}\nif err:=finite(%s);err!=nil{return Output{},err}\n", name, op, strings.Join(args, ","), name)
 }
