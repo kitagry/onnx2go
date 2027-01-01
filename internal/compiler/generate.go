@@ -69,6 +69,9 @@ type modelRequirements struct {
 }
 
 func (p *Plan) modelRequirements() modelRequirements {
+	if p.StaticEmbedding != nil {
+		return modelRequirements{name: "StaticEmbedding", checksum: "5885cfbc1978437bf77e3e24f85376dd0c9c283ec8cd49f862d816341cc53604", goMLX: true}
+	}
 	enc := p.Encoder
 	if enc != nil && enc.Modern {
 		return modelRequirements{name: "ModernBERT", checksum: "0f6e8bf251fbf4109d3ba351cefd30b5ea7477f47cd18c1196528dd19fa2b674", goMLX: true, localText: true}
@@ -155,7 +158,9 @@ func generatePlan(p *Plan, dir, pkg, path string, standalone bool) error {
 	if standalone {
 		files["go.mod"] = []byte("module model\n\ngo 1.27.0\n")
 	}
-	if p.Encoder == nil {
+	if p.StaticEmbedding != nil {
+		err = staticFiles(files, p)
+	} else if p.Encoder == nil {
 		err = matrixFiles(files, p)
 	} else {
 		err = encoderFiles(files, p, path)

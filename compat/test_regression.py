@@ -42,11 +42,12 @@ class Regression(unittest.TestCase):
             "answerdotai/ModernBERT-base",
             "donaldsebleung/fashion-mnist-mlp",
             "hotchpotch/japanese-reranker-xsmall-v2",
+            "hotchpotch/static-embedding-japanese",
             "intfloat/multilingual-e5-small",
             "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
             "tsilva/mnist-classifier-mlp",
         ])
-        for repo in ("BAAI/bge-small-en-v1.5", "answerdotai/ModernBERT-base"):
+        for repo in ("BAAI/bge-small-en-v1.5", "answerdotai/ModernBERT-base", "hotchpotch/static-embedding-japanese"):
             without_tokenizer = [dict(p) for p in selected]
             next(p for p in without_tokenizer if p["repo"] == repo).pop("tokenizer_sha256")
             with self.assertRaises(ValueError):
@@ -70,6 +71,16 @@ class Regression(unittest.TestCase):
         self.assertEqual(status([result]), 2)
         run.side_effect = FileNotFoundError(2, "No such file")
         self.assertEqual(status([check(Path("cli"), pin, None)]), 2)
+
+    @patch("subprocess.run")
+    def test_static_tokenizer_download(self, run):
+        pin = next(p for p in json.loads((HERE / "models.json").read_text())
+                   if p["repo"] == "hotchpotch/static-embedding-japanese")
+        run.side_effect = [None, subprocess.CalledProcessError(22, "curl")]
+        result = check(Path("cli"), pin, None)
+        self.assertEqual(result["fetch"], "fail")
+        self.assertEqual(run.call_args.args[0][-1],
+                         "https://huggingface.co/{repo}/resolve/{revision}/0_StaticEmbedding/tokenizer.json".format(**pin))
 
     def test_exit_status(self):
         passed = {"fetch": "pass", "ort": "pass"}
