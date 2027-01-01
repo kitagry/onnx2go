@@ -1,0 +1,66 @@
+//go:build amd64.v3
+
+package compiler
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+func TestSearchProjectionDispatch(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "kernels.go")
+	if err := os.WriteFile(file, kernels(384, 32, 8, true), 0600); err != nil {
+		t.Fatal(err)
+	}
+	test := filepath.Join(dir, "kernels_test.go")
+	if err := os.WriteFile(test, []byte(`package main
+
+import (
+	"slices"
+	"testing"
+)
+
+const headWidth = 32
+
+func TestProjections(t *testing.T) {
+	values := func(n int) []float32 {
+		x := make([]float32, n)
+		for i := range x {
+			x[i] = float32(i*13%101-50) / 37
+		}
+		return x
+	}
+	for _, tc := range []struct {
+		name          string
+		k, n          int
+		run, fallback func([]float32, []float32, []float32, []float32)
+	}{
+		{"qkv", 384, 1152, qkv, qkvAVX2},
+		{"proj", 384, 384, proj, projAVX2},
+		{"wi", 384, 1536, wi, wiAVX2},
+		{"wo", 1536, 384, wo, woAVX2},
+	} {
+		w := values(tc.k * tc.n)
+		for _, rows := range []int{4, 8, 12, 16, 20, 28, 32, 36, 124} {
+			x := values(rows * tc.k)
+			got, want := make([]float32, rows*tc.n), make([]float32, rows*tc.n)
+			tc.fallback(x, w, nil, want)
+			tc.run(x, w, nil, got)
+			if !slices.Equal(got, want) {
+				t.Errorf("%s: %d rows differ from AVX2", tc.name, rows)
+			}
+		}
+	}
+}
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "test", file, test)
+	cmd.Env = append(os.Environ(), "GOAMD64=v3", "GOEXPERIMENT=simd", "CGO_ENABLED=0", "GOFLAGS=")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

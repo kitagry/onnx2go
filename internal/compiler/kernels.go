@@ -43,7 +43,7 @@ func vectorAV(values [][headWidth]float32,scores,dst []float32){`, target, lanes
 	}
 	e.line("}")
 	projection := func(name string, k, n int, residual bool) {
-		if lanes == 8 && !search {
+		if lanes == 8 && (!search || width == 384) {
 			e.line(`func %[1]s(x,w,r,y []float32) {
  if archsimd.X86.AVX512() {
   %[1]sAVX512(x,w,r,y)
@@ -52,7 +52,7 @@ func vectorAV(values [][headWidth]float32,scores,dst []float32){`, target, lanes
  }
  }`, name)
 			e.tiled(name+"AVX2", k, n, 8, residual, 1)
-			if name == "wi" || name == "wo" {
+			if search || name == "wi" || name == "wo" {
 				e.pairedPanels(name+"AVX512", k, n, residual)
 			} else {
 				e.tiled(name+"AVX512", k, n, 16, residual, 1)
