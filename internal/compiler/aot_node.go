@@ -80,9 +80,8 @@ func (a *aotGenerator) node(i int, n *Node) {
 		l, r := inputs[0].shape, inputs[1].shape
 		if l != nil && r != nil {
 			check(len(l) >= 2 && len(r) >= 2 && (l[len(l)-1] <= 0 || r[len(r)-2] <= 0 || l[len(l)-1] == r[len(r)-2]), "MatMul shape mismatch at node %d", i)
-			if len(l) == 2 && len(r) == 2 {
-				shape = []int{l[0], r[1]}
-			}
+			batch := broadcastShape(l[:len(l)-2], r[:len(r)-2])
+			shape = append(batch, l[len(l)-2], r[len(r)-1])
 		}
 		a.sources["broadcast"] = true
 	case "Add", "Sub", "Mul", "Div", "Equal", "LessOrEqual":

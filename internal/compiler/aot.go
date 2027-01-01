@@ -104,7 +104,7 @@ func (a *aotGenerator) lookup(name string) aotValue {
 func (a *aotGenerator) shape(v *Value) []int {
 	ds := dimensions(v)
 	check(v.Type.Optional == nil, "unsupported optional %q", v.Name)
-	var shape []int
+	shape := []int{}
 	for i, d := range ds {
 		var n int
 		if size := v.Type.Tensor.Shape.Dims[i].Size; size != nil {
@@ -171,7 +171,7 @@ func (a *aotGenerator) weights(g *Graph) {
 	for _, t := range tensors {
 		validateTensor(t)
 		check(t.Kind == 1 || t.Kind == 7, "unsupported constant type")
-		var shape []int
+		shape := []int{}
 		size := 1
 		for _, d := range t.Dims {
 			shape = append(shape, int(d))

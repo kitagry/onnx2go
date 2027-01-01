@@ -309,3 +309,17 @@ func TestDynamic(t *testing.T){
 }''')
             subprocess.run(["go", "test", "."], cwd=root / "net", check=True,
                            env=dict(os.environ, GOWORK="off", GOFLAGS="-buildvcs=false"))
+
+    def test_invalid_static_product(self):
+        for left, right in (([], [4, 6]), ([2, 3, 4], [5, 4, 6])):
+            with self.subTest(shape=left), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "test.onnx"
+                x, y, z = [h.make_tensor_value_info(k, 1, shape)
+                           for k, shape in (("x", left), ("y", right), ("z", [2, 3, 6]))]
+                graph = h.make_graph([h.make_node("MatMul", ["x", "y"], ["z"])], "invalid", [x, y], [z])
+                onnx.save(h.make_model(graph, opset_imports=[h.make_opsetid("", 18)]), path)
+                result = subprocess.run(["go", "run", "./cmd/onnx2go", "generate", path,
+                                         "--aot", "--output", Path(tmp) / "net"], cwd=ROOT,
+                                        capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((Path(tmp) / "net").exists())
