@@ -118,6 +118,35 @@ func TestProducts(t *testing.T){
 
 package net
 import("math";"testing")
+func TestPanelStarts(t *testing.T){
+ var data [256*panelWidth]float32
+ for i:=range data{data[i]=float32(i+1)}
+ a,b,c:=panelStarts(&data)
+ for i:=range 256{
+  for j:=range 16{
+   k:=i*panelWidth+j
+   if &a[k]!=&data[k]||&b[k]!=&data[k+16]||&c[k]!=&data[k+32]{t.Fatal(i,j)}
+  }
+ }
+}
+func TestPanelRecovery(t *testing.T){
+ const k,n=768,96
+ x,w:=allocate[float32]([]int{5,k}),allocate[float32]([]int{k,n})
+ for i:=range 5{
+  row:=x.Data[i*k:]
+  row[255],row[256],row[512]=2e38,2e38,float32(i+1)
+ }
+ for j:=range n{
+  factor:=float32(j+2)
+  w.Data[255*n+j],w.Data[256*n+j],w.Data[512*n+j]=factor,-factor,float32(j+1)/256
+ }
+ want:=matMul(x,w)
+ pack(w)
+ got:=packedProduct(x,w)
+ for i,v:=range got.Data{
+  if v!=want.Data[i]||v!=float32((i/n+1)*(i%n+1))/256{t.Fatal(i,v,want.Data[i])}
+ }
+}
 func TestOverwrite(t *testing.T){
  const n=96
  for _,k:=range []int{256,512,768}{

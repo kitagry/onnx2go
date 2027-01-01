@@ -27,10 +27,15 @@ func storeBlock(dst []float32, partial archsimd.Float32x16, first bool) {
 	partial.Add(previous).Store(dst)
 }
 
+func panelStarts(w *[256 * panelWidth]float32) (*[256 * panelWidth]float32, *[256*panelWidth - 16]float32, *[256*panelWidth - 32]float32) {
+	return w, (*[256*panelWidth - 16]float32)(w[16:]), (*[256*panelWidth - 32]float32)(w[32:])
+}
+
 func tiled(x, w, y []float32, m, k, n int) {
 	for col := 0; col < n; col += panelWidth {
 		for p := 0; p < k; p += 256 {
 			wp := (*[256 * panelWidth]float32)(w[col*k+p*panelWidth:])
+			left, middle, right := panelStarts(wp)
 			i := 0
 
 			for ; i+3 <= m; i += 3 {
@@ -47,9 +52,9 @@ func tiled(x, w, y []float32, m, k, n int) {
 				var a2_1 archsimd.Float32x16
 				var a2_2 archsimd.Float32x16
 				for l := range 256 {
-					w0 := archsimd.LoadFloat32x16Array((*[16]float32)(wp[l*panelWidth:]))
-					w1 := archsimd.LoadFloat32x16Array((*[16]float32)(wp[l*panelWidth+16:]))
-					w2 := archsimd.LoadFloat32x16Array((*[16]float32)(wp[l*panelWidth+32:]))
+					w0 := archsimd.LoadFloat32x16Array((*[16]float32)(left[l*panelWidth:]))
+					w1 := archsimd.LoadFloat32x16Array((*[16]float32)(middle[l*panelWidth:]))
+					w2 := archsimd.LoadFloat32x16Array((*[16]float32)(right[l*panelWidth:]))
 					b0 := archsimd.BroadcastFloat32x16(x0[l])
 					a0_0 = w0.MulAdd(b0, a0_0)
 					a0_1 = w1.MulAdd(b0, a0_1)
@@ -79,9 +84,9 @@ func tiled(x, w, y []float32, m, k, n int) {
 				var a0_1 archsimd.Float32x16
 				var a0_2 archsimd.Float32x16
 				for l := range 256 {
-					w0 := archsimd.LoadFloat32x16Array((*[16]float32)(wp[l*panelWidth:]))
-					w1 := archsimd.LoadFloat32x16Array((*[16]float32)(wp[l*panelWidth+16:]))
-					w2 := archsimd.LoadFloat32x16Array((*[16]float32)(wp[l*panelWidth+32:]))
+					w0 := archsimd.LoadFloat32x16Array((*[16]float32)(left[l*panelWidth:]))
+					w1 := archsimd.LoadFloat32x16Array((*[16]float32)(middle[l*panelWidth:]))
+					w2 := archsimd.LoadFloat32x16Array((*[16]float32)(right[l*panelWidth:]))
 					b0 := archsimd.BroadcastFloat32x16(x0[l])
 					a0_0 = w0.MulAdd(b0, a0_0)
 					a0_1 = w1.MulAdd(b0, a0_1)
