@@ -43,7 +43,7 @@ func TestDynamicRows(t *testing.T){
    a,b,p:=make([]float32,k),make([]float32,k*n),make([]float32,n)
    for i:=range a{a[i]=float32(i%7-3)/7}
    for i:=range b{b[i]=float32(i%11-5)/11}
-   rowProduct(a,b,p)
+   rowProduct(a,b,p,k,n,k)
    for j,v:=range p{
     var ref float32
     for i,x:=range a{ref=float32(math.FMA(float64(x),float64(b[i*n+j]),float64(ref)))}
@@ -58,6 +58,57 @@ func TestDynamicRows(t *testing.T){
   y:=matMul(x,w)
   for i,v:=range y.Data{
    if i<3*n && v!=0 || i>=3*n && v!=2e38{t.Fatal(n,i,v)}
+  }
+ }
+}
+func TestDynamic(t *testing.T){
+ for _,n:=range []int{15,16,17,20,63,64,65}{
+  for _,m:=range []int{3,4,5,6,7,8}{
+   for _,k:=range []int{20,255,256,257,513}{
+    x:=allocate[float32]([]int{2,1,m,k})
+    w:=allocate[float32]([]int{3,k,n})
+    for b:=0;b<2;b++{for i:=0;i<m*k;i++{x.Data[b*m*k+i]=float32((i%19-9)*(b+1))/8}}
+    for b:=0;b<3;b++{for i:=0;i<k*n;i++{w.Data[b*k*n+i]=float32((i%13-6)*(b+2))/16}}
+    for b:=0;b<3;b++{for j:=range k{w.Data[(b*k+j)*n]=math.Float32frombits(0x80000000)}}
+    for i:=range 2*m{x.Data[(i+1)*k-1]=-.25}
+    for b:=range 3{for j:=range k{w.Data[(b*k+j)*n+1]=0};w.Data[((b+1)*k-1)*n+1]=math.SmallestNonzeroFloat32}
+    count:=6*m*n
+    raw:=make([]float32,count+2)
+    for j:=range raw{raw[j]=99}
+    ws:=workspace{free:map[int][][]float32{count:{raw[1:count+1:count+1]}},retained:count}
+    got:=matMul(x,w,&ws)
+    if !slices.Equal(got.Shape,[]int{2,3,m,n})||raw[0]!=99||raw[count+1]!=99{t.Fatal("shape/guard",m,n,k)}
+    if count>=minBufferSize && &got.Data[0]!=&raw[1]{t.Fatal("reuse")}
+    for bi:=range 2{for bj:=range 3{for r:=range m{
+     want,p:=make([]float32,n),make([]float32,n)
+     for start:=0;start<k;start+=256{
+      clear(p)
+      row:=x.Data[(bi*m+r)*k:][:k]
+      scalarRow(row[start:min(k,start+256)],w.Data[(bj*k+start)*n:],p)
+      for j,v:=range p{want[j]+=v}
+     }
+     for j,v:=range want{
+      actual:=got.Data[((bi*3+bj)*m+r)*n+j]
+      if math.Float32bits(v)!=math.Float32bits(actual){t.Fatal(n,m,k,bi,bj,r,j,v,actual)}
+     }
+    }}}
+   }
+  }
+ }
+}
+func TestDynamicRecovery(t *testing.T){
+ for _,n:=range []int{7,8,9,15,16,17,20,63,64,65}{
+  for _,m:=range []int{2,3,4,5,6,7,9}{
+   x,w:=allocate[float32]([]int{2,m,768}),allocate[float32]([]int{2,768,n})
+   for i:=range w.Data{w.Data[i]=1}
+   for i:=range m{
+    r:=x.Data[i*768:]
+    r[255],r[256],r[257],r[512]=1e10,-1e10,1,9
+    r=x.Data[(m+i)*768:]
+    r[255],r[256],r[257]=-2e38,2e38,2e38
+   }
+   y:=matMul(x,w)
+   for i,v:=range y.Data{if i<m*n&&v!=9||i>=m*n&&v!=2e38{t.Fatal(n,m,i,v)}}
   }
  }
 }
@@ -118,6 +169,17 @@ func TestProducts(t *testing.T){
 
 package net
 import("math";"testing")
+func TestGroupedWidth(t *testing.T){
+ var buf rowBuffer
+ for _,m:=range []int{3,4,5,8}{
+  for _,n:=range []int{15,16,20,63,64,65,768}{
+   p:=buf.partial(m,n)
+   if m>=4&&n>=16&&n<=64{
+    if len(p)!=4*n||&p[0]!=&buf[0]{t.Fatal(m,n,len(p))}
+   }else if len(p)!=n{t.Fatal(m,n,len(p))}
+  }
+ }
+}
 func TestOverwrite(t *testing.T){
  const n=96
  for _,k:=range []int{256,512,768}{
@@ -138,6 +200,15 @@ func TestOverwrite(t *testing.T){
    }
   }
  }
+}
+''')
+            (root / "net/row_default_test.go").write_text('''//go:build !goexperiment.simd || !amd64.v4
+
+package net
+import "testing"
+func TestSingleRowBuffer(t *testing.T){
+ var buf rowBuffer
+ if len(buf)!=0||len(buf.partial(8,64))!=64{t.Fatal("unexpected scratch size")}
 }
 ''')
             subprocess.run(["go", "test", "."], cwd=root / "net", check=True,
