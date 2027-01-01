@@ -45,8 +45,16 @@ func vectorAV(values [][headWidth]float32,scores,dst []float32){`, target, lanes
 		e.line("v%d.Store(dst[%d:])", j, j)
 	}
 	e.line("}")
+	exactRows := search && width == 384 && lanes == 8 && !partialSums
+	if search {
+		if exactRows {
+			e.line(`func exactRows() bool { return archsimd.X86.AVX512() }`)
+		} else {
+			e.line("func exactRows() bool { return false }")
+		}
+	}
 	projection := func(name string, k, n int, residual bool) {
-		if lanes == 8 && (!search || width == 384 && !partialSums) {
+		if lanes == 8 && !search || exactRows {
 			e.line(`func %[1]s(x,w,r,y []float32) {
  if archsimd.X86.AVX512() {
   %[1]sAVX512(x,w,r,y)
@@ -55,7 +63,9 @@ func vectorAV(values [][headWidth]float32,scores,dst []float32){`, target, lanes
  }
  }`, name)
 			e.tiled(name+"AVX2", k, n, 8, residual, 1)
-			if search || name == "wi" || name == "wo" {
+			if search {
+				e.searchPanels(name+"AVX512", k, n)
+			} else if name == "wi" || name == "wo" {
 				e.pairedPanels(name+"AVX512", k, n, residual)
 			} else {
 				e.tiled(name+"AVX512", k, n, 16, residual, 1)

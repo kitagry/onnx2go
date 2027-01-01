@@ -42,6 +42,13 @@ func (l *layer) apply(ctx context.Context, workers int, mask []int64, n int, spa
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if workers == 1 && exactRows() {
+		size := 0
+		for _, span := range spans {
+			size += span * width
+		}
+		x, z, y, q = x[:size], z[:size], y[:size], q[:expansion*size]
+	}
 	l.projectRows(workers, x, z, q)
 	offset := 0
 	for i, size := range spans {

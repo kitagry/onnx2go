@@ -20,6 +20,7 @@ func TestSearchProjectionDispatch(t *testing.T) {
 	if err := os.WriteFile(test, []byte(`package main
 
 import (
+	"simd/archsimd"
 	"slices"
 	"testing"
 )
@@ -27,6 +28,9 @@ import (
 const headWidth = 32
 
 func TestProjections(t *testing.T) {
+	if exactRows() != archsimd.X86.AVX512() {
+		t.Fatal("row dispatch disagrees with projection dispatch")
+	}
 	values := func(n int) []float32 {
 		x := make([]float32, n)
 		for i := range x {
@@ -45,12 +49,16 @@ func TestProjections(t *testing.T) {
 		{"wo", 1536, 384, wo, woAVX2},
 	} {
 		w := values(tc.k * tc.n)
-		for _, rows := range []int{4, 8, 12, 16, 20, 28, 32, 36, 124} {
-			x := values(rows * tc.k)
-			got, want := make([]float32, rows*tc.n), make([]float32, rows*tc.n)
+		for _, rows := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 19, 20, 27, 28, 32, 34, 36, 124} {
+			if rows%4 != 0 && !archsimd.X86.AVX512() {
+				continue
+			}
+			padded := (rows + 3) / 4 * 4
+			x := values(padded * tc.k)
+			got, want := make([]float32, rows*tc.n), make([]float32, padded*tc.n)
 			tc.fallback(x, w, nil, want)
-			tc.run(x, w, nil, got)
-			if !slices.Equal(got, want) {
+			tc.run(x[:rows*tc.k:rows*tc.k], w, nil, got)
+			if !slices.Equal(got, want[:len(got)]) {
 				t.Errorf("%s: %d rows differ from AVX2", tc.name, rows)
 			}
 		}
@@ -69,5 +77,26 @@ func TestProjections(t *testing.T) {
 func TestPartialSumProjectionDispatch(t *testing.T) {
 	if bytes.Contains(kernels(384, 32, 8, true, true), []byte("AVX512")) {
 		t.Fatal("partial sums require the original projection kernels")
+	}
+}
+
+func TestSearchPermute(t *testing.T) {
+	for _, tc := range []struct {
+		width, lanes          int
+		search, partial, want bool
+	}{
+		{384, 8, true, false, true},
+		{384, 8, true, true, false},
+		{384, 8, false, false, false},
+		{384, 16, true, false, false},
+		{768, 8, true, false, false},
+	} {
+		source := kernels(tc.width, 32, tc.lanes, tc.search, tc.partial)
+		if tc.want && (bytes.Contains(source, []byte("AVX512Tail")) || bytes.Count(source, []byte("src3.Permute(")) != 4) {
+			t.Fatal("expected four-row tiles for all four projections")
+		}
+		if bytes.Contains(source, []byte(".Permute(")) != tc.want {
+			t.Errorf("unexpected projection for %+v", tc)
+		}
 	}
 }
