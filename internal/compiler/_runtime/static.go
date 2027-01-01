@@ -76,6 +76,12 @@ func staticNormalize(s string) string {
 	return strings.ToLower(strings.ReplaceAll(s, "İ", "i\u0307"))
 }
 
+func (t *Tokenizer) encodeText(text string) []int {
+	const unknown = 3
+	ids := t.tokenizer.Encode(staticNormalize(text))
+	return slices.CompactFunc(ids, func(a, b int) bool { return a == unknown && b == unknown })
+}
+
 func (t *Tokenizer) Encode(text string) []int {
 	var ids []int
 	start := 0
@@ -92,7 +98,7 @@ func (t *Tokenizer) Encode(text string) []int {
 				prefix = strings.TrimRightFunc(prefix, unicode.IsSpace)
 			}
 			if prefix != "" {
-				ids = append(ids, t.tokenizer.Encode(staticNormalize(prefix))...)
+				ids = append(ids, t.encodeText(prefix)...)
 			}
 			ids = append(ids, token.ID)
 			start = i + len(token.Content)
@@ -100,10 +106,10 @@ func (t *Tokenizer) Encode(text string) []int {
 		}
 	}
 	if start == 0 {
-		return t.tokenizer.Encode(staticNormalize(text))
+		return t.encodeText(text)
 	}
 	if start < len(text) {
-		ids = append(ids, t.tokenizer.Encode(staticNormalize(text[start:]))...)
+		ids = append(ids, t.encodeText(text[start:])...)
 	}
 	return ids
 }

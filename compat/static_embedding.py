@@ -8,6 +8,7 @@ REPO = "hotchpotch/static-embedding-japanese"
 MARKS = "\u0334" * 31
 BATCHES = [
     [""],
+    ["🍣<UNK>猫", "🍣<unk>猫", "<unk><UNK>🍣<unk>", "🍣<UNK> <UNK>猫", "🍣＜ｕｎｋ＞猫"],
     ["か" + "\u0334" * n + "\u3099" for n in (28, 29, 30, 31, 60, 61)],
     ["東か" + MARKS + "\u3099京", "か" + MARKS + "\u034f\u3099", "ｶ" + MARKS + "ﾞ",
      "A[unused65]か" + MARKS + "\u3099<s>", "か\x01" + MARKS + "\u3099", "＜ｓ＞か" + MARKS + "\u3099"],
