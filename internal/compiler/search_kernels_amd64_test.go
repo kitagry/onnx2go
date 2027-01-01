@@ -27,16 +27,6 @@ import (
 
 const headWidth = 32
 
-func TestRowTiles(t *testing.T) {
-	for rows := 1; rows <= 512; rows++ {
-		bulk := tripleRows(rows)
-		tail := rows - bulk
-		if bulk < 0 || bulk%3 != 0 || tail < 0 || tail > 4 || rows > 1 && tail%2 != 0 {
-			t.Fatalf("%d rows: %d in triples, %d remaining", rows, bulk, tail)
-		}
-	}
-}
-
 func TestProjections(t *testing.T) {
 	if exactRows() != archsimd.X86.AVX512() {
 		t.Fatal("row dispatch disagrees with projection dispatch")
@@ -87,5 +77,26 @@ func TestProjections(t *testing.T) {
 func TestPartialSumProjectionDispatch(t *testing.T) {
 	if bytes.Contains(kernels(384, 32, 8, true, true), []byte("AVX512")) {
 		t.Fatal("partial sums require the original projection kernels")
+	}
+}
+
+func TestSearchPermute(t *testing.T) {
+	for _, tc := range []struct {
+		width, lanes          int
+		search, partial, want bool
+	}{
+		{384, 8, true, false, true},
+		{384, 8, true, true, false},
+		{384, 8, false, false, false},
+		{384, 16, true, false, false},
+		{768, 8, true, false, false},
+	} {
+		source := kernels(tc.width, 32, tc.lanes, tc.search, tc.partial)
+		if tc.want && (bytes.Contains(source, []byte("AVX512Tail")) || bytes.Count(source, []byte("src3.Permute(")) != 4) {
+			t.Fatal("expected four-row tiles for all four projections")
+		}
+		if bytes.Contains(source, []byte(".Permute(")) != tc.want {
+			t.Errorf("unexpected projection for %+v", tc)
+		}
 	}
 }

@@ -48,12 +48,7 @@ func vectorAV(values [][headWidth]float32,scores,dst []float32){`, target, lanes
 	exactRows := search && width == 384 && lanes == 8 && !partialSums
 	if search {
 		if exactRows {
-			e.line(`func exactRows() bool { return archsimd.X86.AVX512() }
-func tripleRows(rows int) int {
- bulk:=rows/3*3
- if rows>=4 && rows-bulk==1 {return rows-4}
- return bulk
-}`)
+			e.line(`func exactRows() bool { return archsimd.X86.AVX512() }`)
 		} else {
 			e.line("func exactRows() bool { return false }")
 		}
