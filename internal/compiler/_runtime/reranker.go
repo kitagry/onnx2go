@@ -31,20 +31,16 @@ func (l *layer) apply(ctx context.Context, workers int, mask []int64, n int, spa
 	}
 	l.projectRows(workers, x, z, q)
 	l.rotateBatch(q, spans)
-	pos := 0
-	for b, size := range spans {
-		if e := ctx.Err(); e != nil {
-			return e
-		}
-		dst := pos
-		if last {
-			dst = b
-			copy(x[b*256:], x[pos*256:(pos+1)*256])
-		}
-		attention(workers, q[pos*768:], z[dst*256:], mask[b*n:b*n+size], last, l.local, false)
-		pos += size
+	batchAttention(ctx, workers, q, z, mask, n, spans, last, l.local)
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if last {
+		pos := 0
+		for b, size := range spans {
+			copy(x[b*width:], x[pos*width:(pos+1)*width])
+			pos += size
+		}
 		r := (len(spans) + 3) / 4 * 4 * 256
 		x, z, y, q = x[:r], z[:r], y[:r], q[:8*r]
 		workers = 1
@@ -52,6 +48,29 @@ func (l *layer) apply(ctx context.Context, workers int, mask []int64, n int, spa
 	l.feedRows(ctx, workers, x, z, y, q)
 	return ctx.Err()
 }
+
+func batchAttention(ctx context.Context, workers int, q, z []float32, mask []int64, n int, spans []int, last, local bool) {
+	run := func(lo, hi int) {
+		pos := 0
+		for b, size := range spans {
+			if ctx.Err() != nil {
+				return
+			}
+			dst := pos
+			if last {
+				dst = b
+			}
+			attendHeads(q[pos*3*width:], z[dst*width:], mask[b*n:b*n+size], last, local, false, lo, hi)
+			pos += size
+		}
+	}
+	if workers == 1 {
+		run(0, width/headWidth)
+		return
+	}
+	parallel(workers, width/headWidth, run)
+}
+
 func (l layer) project(x, z, q []float32) {
 	in := x
 	if l.pre != nil {

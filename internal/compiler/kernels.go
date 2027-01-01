@@ -42,21 +42,37 @@ func vectorAV(values [][headWidth]float32,scores,dst []float32){`, target, lanes
 		e.line("v%d.Store(dst[%d:])", j, j)
 	}
 	e.line("}")
-	e.tiled("qkv", width, 3*width, lanes, false)
-	e.tiled("proj", width, width, lanes, !search)
+	projection := func(name string, k, n int, residual bool) {
+		if lanes == 8 && !search {
+			e.line(`func %[1]s(x,w,r,y []float32) {
+ if archsimd.X86.AVX512() {
+  %[1]sAVX512(x,w,r,y)
+ } else {
+  %[1]sAVX2(x,w,r,y)
+ }
+ }`, name)
+			e.tiled(name+"AVX2", k, n, 8, residual, 1)
+			e.tiled(name+"AVX512", k, n, 16, residual, 1)
+			return
+		}
+		e.tiled(name, k, n, lanes, residual, max(1, lanes/8))
+	}
+	projection("qkv", width, 3*width, false)
+	projection("proj", width, width, !search)
 	expansion := 4
 	if !search {
 		expansion = 8
 	}
-	e.tiled("wi", width, expansion*width, lanes, false)
-	e.tiled("wo", 4*width, width, lanes, !search)
+	projection("wi", width, expansion*width, false)
+	projection("wo", 4*width, width, !search)
 	if !search {
-		e.tiled("dense", width, width, lanes, false)
+		e.tiled("dense", width, width, lanes, false, max(1, lanes/8))
 	}
 	return []byte(e.String())
 }
-func (e *emitter) tiled(name string, k, n, lanes int, residual bool) {
-	blocks, unroll := 16/lanes, max(1, lanes/8)
+
+func (e *emitter) tiled(name string, k, n, lanes int, residual bool, unroll int) {
+	blocks := 16 / lanes
 	e.line(`func %s(x,w,r,y []float32){
  for j:=0;j<%d;j+=16{
  panel:=(*[%d]float32)(w[j*%d:])
@@ -66,7 +82,7 @@ func (e *emitter) tiled(name string, k, n, lanes int, residual bool) {
 	}
 	for a := range 4 {
 		for b := range blocks {
-			e.line("var c%d_%d vector", a, b)
+			e.line("var c%d_%d archsimd.Float32x%d", a, b, lanes)
 		}
 	}
 	e.line("for p:=0;p<%d;p+=%d{", k, unroll)
