@@ -12,6 +12,7 @@ import onnxruntime as ort
 
 import bge
 import modern
+import static_embedding
 
 HERE = Path(__file__).resolve().parent
 STAGES = ("fetch", "parse", "generate", "import", "run", "ort")
@@ -94,7 +95,8 @@ def probe(cli, path, pin):
             command([cli, "generate", path.resolve(), "--output", "model"], work)
             tokenized = "tokenizer_sha256" in pin
             is_modern = pin.get("repo") == modern.REPO
-            if tokenized and (work / "model" / "LICENSE-onnxruntime").read_bytes() != (
+            is_static = pin.get("repo") == static_embedding.REPO
+            if tokenized and not is_static and (work / "model" / "LICENSE-onnxruntime").read_bytes() != (
                     HERE.parent / "internal" / "compiler" / "_runtime" / "LICENSE-onnxruntime").read_bytes():
                 raise ValueError("missing ONNX Runtime license")
             if (work / "go.mod").read_text() != module or (work / "go.sum").exists():
@@ -104,23 +106,27 @@ def probe(cli, path, pin):
             source = "main.go.txt"
             if tokenized:
                 deps = ["github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58"]
-                if not is_modern:
+                if is_static:
+                    source, requests = "static.go.txt", static_embedding.BATCHES
+                elif is_modern:
+                    source, requests = "modern.go.txt", modern.BATCHES
+                else:
+                    source, requests = "bge.go.txt", bge.REQUESTS
                     deps.append("golang.org/x/text/unicode/norm@v0.38.0")
                 command(["go", "get", *deps], work)
-                source = "modern.go.txt" if is_modern else "bge.go.txt"
             (work / "main.go").write_bytes((HERE / source).read_bytes())
             command(["go", "build", "-mod=readonly", "-buildvcs=false", "-o", "infer", "."], work)
             result[stage] = "pass"
             stage = "run"
-            if is_modern:
-                tests = HERE.parent / "internal/compiler/testdata/modern"
+            if is_modern or is_static:
+                tests = HERE.parent / "internal/compiler" / ("_static_testdata" if is_static else "testdata/modern")
+                key = "STATIC_TOKENIZER" if is_static else "MODERNBERT_TOKENIZER"
                 for test in tests.glob("*_test.go"):
                     (work / "model" / test.name).write_bytes(test.read_bytes())
                 command(["go", "test", "-mod=readonly", "./model"], work,
-                        MODERNBERT_TOKENIZER=str(tokenizer.resolve()))
+                        **{key: str(tokenizer.resolve())})
             weights, = (work / "model").rglob("*.bin")
             if tokenized:
-                requests = modern.BATCHES if is_modern else bge.REQUESTS
                 output = command(["./infer", weights, tokenizer.resolve()], work, json.dumps(requests))
             else:
                 feed = inputs(names, rank)
@@ -128,7 +134,9 @@ def probe(cli, path, pin):
                 output = json.loads(command(["./infer", weights], work, data))
             result[stage] = "pass"
             stage = "ort"
-            if is_modern:
+            if is_static:
+                result["max_abs"] = {"sentence_embedding": static_embedding.verify(output, path, tokenizer, compare)}
+            elif is_modern:
                 result["max_abs"] = {"logits": modern.verify(output, path, tokenizer, compare, work)}
             elif tokenized:
                 result["max_abs"] = {"last_hidden_state": bge.verify(output, path, tokenizer, compare)}

@@ -53,12 +53,13 @@ type Node struct {
 	Domain string       `protobuf:"bytes,7,opt,name=Domain"`
 }
 type Attribute struct {
-	Name string  `protobuf:"bytes,1,opt,name=Name"`
-	F    float32 `protobuf:"fixed32,2,opt,name=F"`
-	I    int64   `protobuf:"varint,3,opt,name=I"`
-	T    *Tensor `protobuf:"bytes,5,opt,name=T"`
-	Ints []int64 `protobuf:"varint,8,rep,packed,name=Ints"`
-	Kind int32   `protobuf:"varint,20,opt,name=Kind"`
+	Graph *Graph  `protobuf:"bytes,6,opt,name=Graph"`
+	Name  string  `protobuf:"bytes,1,opt,name=Name"`
+	F     float32 `protobuf:"fixed32,2,opt,name=F"`
+	I     int64   `protobuf:"varint,3,opt,name=I"`
+	T     *Tensor `protobuf:"bytes,5,opt,name=T"`
+	Ints  []int64 `protobuf:"varint,8,rep,packed,name=Ints"`
+	Kind  int32   `protobuf:"varint,20,opt,name=Kind"`
 }
 type Tensor struct {
 	Int32s   []int32   `protobuf:"varint,5,rep,packed,name=Int32s"`

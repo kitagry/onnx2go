@@ -17,7 +17,7 @@ onnx2go generate model.onnx --output ./internal/search
 onnx2go generate model.onnx --output ./internal/my-model --package mymodel
 ```
 
-Import `example.org/app/internal/search` as `search` or `example.org/app/internal/my-model` as `mymodel`. The last directory name sets the package name unless overridden. Use `--package` for invalid identifiers, Go keywords, `_`, `documentation` or `main`. The directory must still form a valid Go import path outside vendored dependencies. Outside a module, generation creates a standalone module named `model` except for BGE and ModernBERT, which require an existing module.
+Import `example.org/app/internal/search` as `search` or `example.org/app/internal/my-model` as `mymodel`. The last directory name sets the package name unless overridden. Use `--package` for invalid identifiers, Go keywords, `_`, `documentation` or `main`. The directory must still form a valid Go import path outside vendored dependencies. Outside a module, generation creates a standalone module named `model` except for BGE, ModernBERT and Japanese static embeddings, which require an existing module.
 
 Each package exposes `Input`, `Output` and `Run(ctx, input)` on the loaded model. Field names capitalize words separated by punctuation or underscores. Names without an exported first letter get a `Value` prefix. Collisions get numeric suffixes starting at 2 in graph order.
 
@@ -76,6 +76,7 @@ Supply the original files from the indicated revision and export the correspondi
 | [sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) | `e8f8c211226b894fcb81acc59f3b34ba3efd5f42` | `MINILM_MODEL` | `MINILM_TOKENIZER` |
 | [BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) | `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a` | `BGE_MODEL` | `BGE_TOKENIZER` |
 | [answerdotai/ModernBERT-base](https://huggingface.co/answerdotai/ModernBERT-base) | `8949b909ec900327062f0ebf497f51aef5e6f0c8` | `MODERNBERT_ONNX` | `MODERNBERT_TOKENIZER` |
+| [hotchpotch/static-embedding-japanese](https://huggingface.co/hotchpotch/static-embedding-japanese) | `95b3d9c80a7ccf604e2b5daee7b1b3eed6b1a9d3` | `STATIC_MODEL` | `STATIC_TOKENIZER` |
 
 Export absolute paths. Regenerate existing encoder packages to include the Linux arm64 NEON kernels. All encoders require Go 1.27's experimental SIMD support at build time. The target selects the kernels at compile time.
 
@@ -128,6 +129,35 @@ cp examples/search/testdata/rerank_test.go rank/ranker/
 ```
 
 ## Search
+
+### Japanese static embeddings
+
+Use the exact ONNX file and `0_StaticEmbedding/tokenizer.json` from the revision above. Generate in a Go module without a vendor directory. Generation leaves `go.mod` and `go.sum` unchanged. In a fresh module, install the tokenizer as shown. For an existing module, follow the CLI hint if present. A local GoMLX replacement without x/text may require a separate `unicode/norm` install for Unicode normalization.
+
+```sh
+mkdir app
+(cd app && go mod init example.org/app)
+./onnx2go generate "$STATIC_MODEL" --output ./app/embedding
+(cd app && GOWORK=off go get github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58)
+(cd app && GOWORK=off go build -mod=readonly ./embedding)
+```
+
+Import `example.org/app/embedding` and run from the app directory with an absolute `STATIC_TOKENIZER` path.
+
+```go
+m, err := embedding.Load("embedding/weights.bin")
+if err != nil { return err }
+tok, err := embedding.TokenizerFrom(os.Getenv("STATIC_TOKENIZER"))
+if err != nil { return err }
+result, err := m.Search(ctx, tok, embedding.Request{
+    Query: "猫の写真",
+    Docs: []string{"犬", "写真を撮る猫", "ラーメン"},
+})
+if err != nil { return err }
+fmt.Println(len(result.Embeddings[0]), result.Order)
+```
+
+This prints `1024 [1 0 2]`. Search returns L2-normalized query and document vectors in input order, cosine scores and stable descending document indices. Use 1–10 documents. For raw FP32 means, pass 1–11 texts to `tok.Batch` and call `m.Run(ctx, in)`. `SentenceEmbedding` has shape `[batch, 1024]`. Empty rows stay zero. Tokenization adds no special tokens and does not truncate.
 
 ### ModernBERT masked language modeling
 
