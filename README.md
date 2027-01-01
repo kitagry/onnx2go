@@ -132,7 +132,7 @@ cp examples/search/testdata/rerank_test.go rank/ranker/
 
 ### Japanese static embeddings
 
-Use the exact ONNX file and `0_StaticEmbedding/tokenizer.json` from the revision above. Generate in a Go module without a vendor directory. Generation leaves `go.mod` and `go.sum` unchanged. In a fresh module, install the tokenizer as shown. For an existing module, follow the CLI hint if present.
+Use the exact ONNX file and `0_StaticEmbedding/tokenizer.json` from the revision above. Generate in a Go module without a vendor directory. Generation leaves `go.mod` and `go.sum` unchanged. In a fresh module, install the tokenizer as shown. For an existing module, follow the CLI hint if present. A local GoMLX replacement without x/text may require a separate `unicode/norm` install for Unicode normalization.
 
 ```sh
 mkdir app

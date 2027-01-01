@@ -5,8 +5,12 @@ import onnxruntime as ort
 from tokenizers import Tokenizer
 
 REPO = "hotchpotch/static-embedding-japanese"
+MARKS = "\u0334" * 31
 BATCHES = [
     [""],
+    ["か" + "\u0334" * n + "\u3099" for n in (28, 29, 30, 31, 60, 61)],
+    ["東か" + MARKS + "\u3099京", "か" + MARKS + "\u034f\u3099", "ｶ" + MARKS + "ﾞ",
+     "A[unused65]か" + MARKS + "\u3099<s>", "か\x01" + MARKS + "\u3099", "＜ｓ＞か" + MARKS + "\u3099"],
     ["", "日本語", "Go 1.27で検索", ""],
     ["猫の写真", "犬", "写真を撮る猫", "ラーメン"],
     ["i", "ＡＢＣ", "あ" * 1024, "猫", "㍿", "が", "[unused65]猫", "İ", "A\rB", "🍣😆", ""],

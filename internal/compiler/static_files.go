@@ -7,7 +7,7 @@ import (
 )
 
 func staticFiles(files map[string][]byte, p *Plan) error {
-	for _, name := range []string{"static", "batch", "tokenfile"} {
+	for _, name := range []string{"static", "batch", "tokenfile", "nfc"} {
 		data, err := sources.ReadFile("_runtime/" + name + ".go")
 		if err != nil {
 			return err

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gogo/protobuf/proto"
+	"golang.org/x/mod/modfile"
 )
 
 func TestStaticEmbedding(t *testing.T) {
@@ -105,6 +106,25 @@ func TestStaticModule(t *testing.T) {
 	for path, data := range files {
 		if got, err := os.ReadFile(path); err != nil || string(got) != data {
 			t.Fatal(path, err)
+		}
+	}
+}
+
+func TestStaticLocalTokenizer(t *testing.T) {
+	req := (&Plan{StaticEmbedding: &Tensor{}}).modelRequirements()
+	const local = "module example.org/test\nrequire github.com/gomlx/go-huggingface v0.4.58\nreplace github.com/gomlx/go-huggingface => ./local\n"
+	for _, mod := range []string{local, local + "require golang.org/x/text v0.38.0\n"} {
+		f, err := modfile.Parse("go.mod", []byte(mod), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hint := req.hint(f)
+		if mod == local {
+			if !strings.HasSuffix(hint, "GOWORK=off go get golang.org/x/text/unicode/norm@v0.38.0") {
+				t.Fatal("expected norm hint", hint)
+			}
+		} else if hint != "" {
+			t.Fatal(hint)
 		}
 	}
 }

@@ -11,15 +11,20 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/gomlx/go-huggingface/tokenizers/api"
 	"github.com/gomlx/go-huggingface/tokenizers/hftokenizer"
+	unorm "golang.org/x/text/unicode/norm"
 )
 
 const tokenizerHash = "833add01c9eb44e78ffb2d9195caace320de0fcf64d1f4d95bc541b6e30a9fc9"
 const width, vocabulary, maxBatch = 1024, 32768, 11
 
-type Tokenizer struct{ tokenizer *hftokenizer.Tokenizer }
+type Tokenizer struct {
+	tokenizer *hftokenizer.Tokenizer
+	raw       []hftokenizer.AddedToken
+}
 
 func TokenizerFrom(path string) (*Tokenizer, error) {
 	data, err := tokenizerData(path)
@@ -30,13 +35,9 @@ func TokenizerFrom(path string) (*Tokenizer, error) {
 	if err = json.Unmarshal(data, &cfg); err != nil {
 		return nil, err
 	}
-	cfg.Normalizer.Normalizers = []hftokenizer.Normalizer{
-		{Type: "Replace", Pattern: &hftokenizer.Pattern{Regex: "[\x01-\x08\x0b\x0e-\x1f\x7f\u008f\u009f]"}},
-		{Type: "Replace", Pattern: &hftokenizer.Pattern{Regex: "[\t\n\f\r\u1680\u200b-\u200f\u2028\u2029\u2581\ufeff\ufffd]"}, Content: " "},
-		{Type: "NFKC"},
-		{Type: "Replace", Pattern: &hftokenizer.Pattern{String: "İ"}, Content: "i\u0307"},
-		{Type: "Lowercase"},
-	}
+	raw := cfg.AddedTokens
+	cfg.AddedTokens = nil
+	cfg.Normalizer = nil
 	t, err := hftokenizer.NewFromStruct(&api.Config{}, &cfg)
 	if err != nil {
 		return nil, err
@@ -44,23 +45,67 @@ func TokenizerFrom(path string) (*Tokenizer, error) {
 	if err = t.With(api.EncodeOptions{}); err != nil {
 		return nil, err
 	}
-	return &Tokenizer{t}, nil
+	return &Tokenizer{t, raw}, nil
 }
 
-// The pinned NFKC tables leave these out-of-vocabulary characters intact, unlike newer Unicode versions.
-func staticRune(r rune) rune {
+func nmtRune(r rune) rune {
 	switch {
-	case r == 0x32ff, 0xa7f1 <= r && r <= 0xa7f4, r == 0xab69,
-		0x10781 <= r && r <= 0x10785, 0x10787 <= r && r <= 0x107b0,
-		0x107b2 <= r && r <= 0x107ba, 0x1ccd6 <= r && r <= 0x1ccf9,
-		0x1e030 <= r && r <= 0x1e06d, r == 0x1f16c, 0x1fbf0 <= r && r <= 0x1fbf9:
-		return '\ue000'
+	case 1 <= r && r <= 8, r == 11, 14 <= r && r <= 31, r == 0x7f, r == 0x8f, r == 0x9f:
+		return -1
+	case r == '\t', r == '\n', r == '\f', r == '\r', r == 0x1680, 0x200b <= r && r <= 0x200f,
+		r == 0x2028, r == 0x2029, r == 0x2581, r == 0xfeff, r == 0xfffd:
+		return ' '
 	}
 	return r
 }
 
+func staticNormalize(s string) string {
+	s = strings.Map(nmtRune, s)
+	if unorm.NFKC.QuickSpanString(s) != len(s) {
+		// Decompose one rune at a time so x/text cannot insert stream-safe boundaries.
+		var b strings.Builder
+		for _, r := range s {
+			if unicode.Is(tokenizerRunes, r) {
+				b.WriteString(unorm.NFKD.String(string(r)))
+			} else {
+				b.WriteRune(r)
+			}
+		}
+		s = tokenizerNFC(b.String())
+	}
+	return strings.ToLower(strings.ReplaceAll(s, "İ", "i\u0307"))
+}
+
 func (t *Tokenizer) Encode(text string) []int {
-	return t.tokenizer.Encode(strings.Map(staticRune, text))
+	var ids []int
+	start := 0
+	for i, r := range text {
+		if i < start || r != '[' && r != '<' {
+			continue
+		}
+		for _, token := range t.raw {
+			if !strings.HasPrefix(text[i:], token.Content) {
+				continue
+			}
+			prefix := text[start:i]
+			if token.Lstrip {
+				prefix = strings.TrimRightFunc(prefix, unicode.IsSpace)
+			}
+			if prefix != "" {
+				ids = append(ids, t.tokenizer.Encode(staticNormalize(prefix))...)
+			}
+			ids = append(ids, token.ID)
+			start = i + len(token.Content)
+			break
+		}
+	}
+	if start == 0 {
+		return t.tokenizer.Encode(staticNormalize(text))
+	}
+	if start < len(text) {
+		ids = append(ids, t.tokenizer.Encode(staticNormalize(text[start:]))...)
+	}
+	return ids
 }
 
 type Tensor[T int64 | float32] struct {

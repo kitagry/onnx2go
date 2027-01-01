@@ -57,7 +57,7 @@ fails. Later stages are marked `not run`. BGE, ModernBERT and Japanese static em
 The probe checks module files before running the documented `go get` in each temporary tokenizer module. The nine BGE batches check WordPiece inputs against Hugging Face, hidden states
 against ORT, normalized CLS embeddings, cosine scores and stable rankings.
 ModernBERT checks BPE IDs and masks against Hugging Face and every logit against ORT for a padded batch, a 257-token sequence and a long sequence of combining marks. Set `MODERNBERT_ONNX` to the pinned model path and run `go test -p 1 ./internal/compiler ./cmd/onnx2go -run TestModern` to check the graph, checksum and CLI.
-Japanese static embeddings check token IDs and masks against Hugging Face, raw vectors against ORT, normalized vectors, cosine scores and stable rankings across six batches including empty strings and Japanese era symbols. Set `STATIC_MODEL` to the pinned ONNX path and run `go test ./internal/compiler -run Static` to check the graph, checksum and module hints.
+Japanese static embeddings check token IDs and masks against Hugging Face, raw vectors against ORT, normalized vectors, cosine scores and stable rankings across eight batches including empty strings, Japanese era symbols and long combining sequences. Set `STATIC_MODEL` to the pinned ONNX path and run `go test ./internal/compiler -run Static` to check the graph, checksum and module hints.
 Other models use one fixed input without tokenization. All output shapes must match and each
 finite value must be within `1e-5 + 1e-4 * abs(reference)`.
 
