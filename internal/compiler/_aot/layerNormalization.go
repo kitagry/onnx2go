@@ -26,7 +26,7 @@ func layerNormalization(x, scale, bias Tensor, dim int64, epsilon float32) Tenso
 			}
 		}
 		variance := squares[0]/float32(n) + epsilon
-		if math.IsInf(float64(variance), 0) {
+		if n > 4096 || math.IsInf(float64(variance), 0) {
 			avg := sum / float64(n)
 			var sq float64
 			for _, v := range row {

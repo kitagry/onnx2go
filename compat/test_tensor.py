@@ -98,6 +98,19 @@ class TestTensor(unittest.TestCase):
             (root / "net/limits_test.go").write_text('''package net
 import ("math";"testing")
 func TestLimits(t *testing.T){
+ left:=Tensor{[]int{1,258},make([]float32,258)}
+ copy(left.Data[255:],[]float32{1e10,-1e10,1})
+ for _,cols:=range []int{1,16,768}{
+  right:=Tensor{[]int{258,cols},make([]float32,258*cols)}
+  for i:=range right.Data{right.Data[i]=1}
+  for _,v:=range matMul(left,right).Data{if v!=0{t.Fatalf("changed block rounding: %v",v)}}
+ }
+ const n=1<<20
+ v:=Tensor{[]int{n},make([]float32,n)}
+ w:=Tensor{[]int{n},make([]float32,n)}
+ for i:=range n{v.Data[i]=float32(1-2*(i%2))*.1;w.Data[i]=1}
+ y0:=layerNormalization(v,w,Tensor{[]int{n},make([]float32,n)},-1,1e-5)
+ if math.Abs(float64(y0.Data[0])-.99950037)>1e-5{t.Errorf("wide variance: %v",y0.Data[0])}
  wide:=make([]float32,65536)
  for i:=16;i<len(wide);i++{wide[i]=-17}
  var total float64

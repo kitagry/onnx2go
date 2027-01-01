@@ -231,7 +231,12 @@ func (a *aotGenerator) generate(g *Graph) {
 		x := a.lookup(v.Name)
 		shape := a.shape(v)
 		check(x.kind == v.Type.Tensor.Kind, "output type mismatch %q", v.Name)
-		check(x.shape == nil || slices.Equal(x.shape, shape), "output shape mismatch %q", v.Name)
+		if x.shape != nil {
+			check(len(x.shape) == len(shape), "output rank mismatch %q", v.Name)
+			for j, d := range shape {
+				check(d < 0 || x.shape[j] <= 0 || d == x.shape[j], "output shape mismatch %q", v.Name)
+			}
+		}
 		fmt.Fprintf(c, "if err:=validate(%s,%#v,dims);err!=nil{return Output{},err}\nout.%s=output(%s)\n", x.expr, shape, outputs[i], x.expr)
 		needed[v.Name] = true
 	}

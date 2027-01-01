@@ -68,6 +68,7 @@ func (a *aotGenerator) node(i int, n *Node) {
 		a.sources["broadcast"] = true
 	case "Add", "Sub", "Mul", "Div", "Equal", "LessOrEqual":
 		types(k, k)
+		shape = broadcastShape(inputs[0].shape, inputs[1].shape)
 		check(k == 1 || k == 7, "unsupported %s type", n.Op)
 		if n.Op == "Equal" || n.Op == "LessOrEqual" {
 			k = 9
@@ -234,4 +235,30 @@ func erfInputs(g *Graph) map[string]bool {
 		}
 	}
 	return selected
+}
+
+func broadcastShape(a, b []int) []int {
+	if a == nil || b == nil {
+		return nil
+	}
+	if len(a) < len(b) {
+		a, b = b, a
+	}
+	shape := slices.Clone(a)
+	for j, y := range b {
+		i := len(a) - len(b) + j
+		x := a[i]
+		switch {
+		case x == y || y == 1:
+		case x == 1:
+			shape[i] = y
+		case x > 0 && y > 0:
+			panic(invalid("incompatible broadcast"))
+		case x <= 0 && y <= 0:
+			shape[i] = 0
+		case y > 0:
+			shape[i] = y
+		}
+	}
+	return shape
 }
