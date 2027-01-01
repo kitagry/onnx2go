@@ -4,7 +4,7 @@ package model
 
 import "simd/archsimd"
 
-func multiplyRow(a, b, p []float32) {
+func rowProduct(a, b, p []float32) {
 	n := len(p)
 	if n < 16 {
 		scalarRow(a, b, p)

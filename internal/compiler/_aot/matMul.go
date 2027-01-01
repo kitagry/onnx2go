@@ -16,7 +16,7 @@ func matMul(a, b Tensor) Tensor {
 		out := y.Data[h*m*n:]
 		for i := range m {
 			for start := 0; start < k; start += 256 {
-				multiplyRow(l[i*k+start:i*k+min(k, start+256)], r[start*n:], partial)
+				rowProduct(l[i*k+start:i*k+min(k, start+256)], r[start*n:], partial)
 				for col, v := range partial {
 					out[i*n+col] += v
 				}

@@ -2,4 +2,4 @@
 
 package model
 
-func multiplyRow(a, b, p []float32) { scalarRow(a, b, p) }
+func rowProduct(a, b, p []float32) { scalarRow(a, b, p) }

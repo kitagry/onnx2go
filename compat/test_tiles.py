@@ -43,7 +43,7 @@ func TestDynamicRows(t *testing.T){
    a,b,p:=make([]float32,k),make([]float32,k*n),make([]float32,n)
    for i:=range a{a[i]=float32(i%7-3)/7}
    for i:=range b{b[i]=float32(i%11-5)/11}
-   multiplyRow(a,b,p)
+   rowProduct(a,b,p)
    for j,v:=range p{
     var ref float32
     for i,x:=range a{ref=float32(math.FMA(float64(x),float64(b[i*n+j]),float64(ref)))}
@@ -78,7 +78,16 @@ func TestProducts(t *testing.T){
    w:=p.weights[i]
    w.Data=make([]float32,len(w.Data))
    for j:=range w.Data{w.Data[j]=math.Float32frombits(binary.LittleEndian.Uint32(raw[start:]));start+=4}
-   want:=matMul(x,w)
+   k,n:=w.Shape[0],w.Shape[1]
+   want:=allocate[float32]([]int{m,n})
+   partial:=make([]float32,n)
+   for row:=range m{
+    for start:=0;start<k;start+=256{
+     clear(partial)
+     scalarRow(x.Data[row*k+start:row*k+min(k,start+256)],w.Data[start*n:],partial)
+     for j,v:=range partial{want.Data[row*n+j]+=v}
+    }
+   }
    if !slices.Equal(got.Data,want.Data)||!slices.Equal(got.Shape,want.Shape){t.Fatalf("%d rows product %d",m,i)}
   }
  }
