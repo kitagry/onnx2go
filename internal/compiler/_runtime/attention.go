@@ -4,57 +4,8 @@ package main
 
 import "math"
 
-func expNegative(x vector) vector {
-	u := x.Max(splat(-87))
-	n := nearest(u.Mul(splat(math.Log2E)))
-	r := n.MulAdd(splat(-math.Ln2), u)
-	r = n.MulAdd(splat(1.9046543e-9), r)
-	p := r.MulAdd(splat(1.0/5040), splat(1.0/720))
-	p = r.MulAdd(p, splat(1.0/120))
-	p = r.MulAdd(p, splat(1.0/24))
-	p = r.MulAdd(p, splat(1.0/6))
-	p = r.MulAdd(p, splat(.5))
-	p = r.MulAdd(p, splat(1))
-	return r.MulAdd(p, splat(1)).Mul(pow2(n)).Masked(x.GreaterEqual(splat(-87)))
-}
-
-func softmax(scores []float32, n int, peak float32) {
-	for j := 0; j < len(scores); j += lanes {
-		expNegative(loadVec(scores[j:]).Sub(splat(peak))).Store(scores[j:])
-	}
-	var total float32
-	for _, v := range scores[:n] {
-		total += v
-	}
-	for j := 0; j < len(scores); j += lanes {
-		loadVec(scores[j:]).Div(splat(total)).Store(scores[j:])
-	}
-}
-
 func finite(x float32) bool      { return math.Float32bits(x)&0x7f800000 != 0x7f800000 }
 func norm(x, scale, y []float32) { normalize(x, scale, nil, y) }
-func normalize(x, scale, bias, y []float32) {
-	for i := 0; i < len(x); i += width {
-		var mean, sq float32
-		for _, v := range x[i : i+width] {
-			mean += v
-		}
-		mean /= width
-		for _, v := range x[i : i+width] {
-			d := v - mean
-			sq += d * d
-		}
-		den := float32(math.Sqrt(float64(sq/width + epsilon)))
-		for j := 0; j < width; j += lanes {
-			v := loadVec(x[i+j:]).Sub(splat(mean)).Div(splat(den)).Mul(loadVec(scale[j:]))
-			if bias != nil {
-				v = v.Add(loadVec(bias[j:]))
-			}
-			v.Store(y[i+j:])
-		}
-	}
-}
-
 func window(mask []int64, j int) (int, int) {
 	lo, hi := max(0, j-64), min(len(mask), j+65)
 	for _, v := range mask[lo:hi] {
@@ -114,8 +65,7 @@ func attendHeads(q, y []float32, mask []int64, last, local, scale bool, startHea
 					v3 = x.MulAdd(loadVec(panel[d][3*lanes:]), v3)
 				}
 				if scale {
-					den := splat(float32(math.Sqrt(headWidth)))
-					v0, v1, v2, v3 = v0.Div(den), v1.Div(den), v2.Div(den), v3.Div(den)
+					v0, v1, v2, v3 = scaleScore(v0), scaleScore(v1), scaleScore(v2), scaleScore(v3)
 				}
 				dst := scores[b*block : (b+1)*block]
 				v0.Store(dst)

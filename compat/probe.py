@@ -10,6 +10,8 @@ import numpy as np
 import onnx
 import onnxruntime as ort
 
+import bge
+
 HERE = Path(__file__).resolve().parent
 STAGES = ("fetch", "parse", "generate", "import", "run", "ort")
 
@@ -70,6 +72,10 @@ def probe(cli, path, pin):
         with path.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != pin["sha256"]:
                 raise ValueError("SHA-256 mismatch")
+        tokenizer = path.with_suffix(".tokenizer.json")
+        if "tokenizer_sha256" in pin:
+            if hashlib.sha256(tokenizer.read_bytes()).hexdigest() != pin["tokenizer_sha256"]:
+                raise ValueError("tokenizer SHA-256 mismatch")
         result[stage] = "pass"
         stage = "parse"
         model = onnx.load(path, load_external_data=False)
@@ -82,21 +88,38 @@ def probe(cli, path, pin):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             stage = "generate"
-            (work / "go.mod").write_text("module example.org/probe\n\ngo 1.27.0\n")
+            module = "module example.org/probe\n\ngo 1.27.0\n"
+            (work / "go.mod").write_text(module)
             command([cli, "generate", path.resolve(), "--output", "model"], work)
+            search = "tokenizer_sha256" in pin
+            if search and (work / "model" / "LICENSE-onnxruntime").read_bytes() != (
+                    HERE.parent / "internal" / "compiler" / "_runtime" / "LICENSE-onnxruntime").read_bytes():
+                raise ValueError("missing ONNX Runtime license")
+            if (work / "go.mod").read_text() != module or (work / "go.sum").exists():
+                raise ValueError("unexpected module changes")
             result[stage] = "pass"
             stage = "import"
-            (work / "main.go").write_bytes((HERE / "main.go.txt").read_bytes())
-            command(["go", "build", "-buildvcs=false", "-o", "infer", "."], work)
+            if search:
+                command(["go", "get", "github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58",
+                         "golang.org/x/text/unicode/norm@v0.38.0"], work)
+            source = "bge.go.txt" if search else "main.go.txt"
+            (work / "main.go").write_bytes((HERE / source).read_bytes())
+            command(["go", "build", "-mod=readonly", "-buildvcs=false", "-o", "infer", "."], work)
             result[stage] = "pass"
             stage = "run"
-            feed = inputs(names, rank)
-            data = json.dumps([tensor(feed[name]) for name in names])
             weights, = (work / "model").rglob("*.bin")
-            output = json.loads(command(["./infer", weights], work, data))
+            if search:
+                output = command(["./infer", weights, tokenizer.resolve()], work, json.dumps(bge.REQUESTS))
+            else:
+                feed = inputs(names, rank)
+                data = json.dumps([tensor(feed[name]) for name in names])
+                output = json.loads(command(["./infer", weights], work, data))
             result[stage] = "pass"
             stage = "ort"
-            result["max_abs"] = reference(path, feed, output)
+            if search:
+                result["max_abs"] = {"last_hidden_state": bge.verify(output, path, tokenizer, compare)}
+            else:
+                result["max_abs"] = reference(path, feed, output)
             result[stage] = "pass"
     except Exception as exc:
         result[stage] = "fail"
