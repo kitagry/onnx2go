@@ -1,0 +1,54 @@
+package main
+
+import (
+	"context"
+	"encoding/binary"
+	"io"
+	"os"
+	"time"
+
+	"example.org/client/net"
+)
+
+func main() {
+	p, err := net.Load("net/weights.bin")
+	if err != nil {
+		panic(err)
+	}
+	for {
+		var dims [2]int64
+		if err := binary.Read(os.Stdin, binary.LittleEndian, &dims); err == io.EOF {
+			return
+		} else if err != nil {
+			panic(err)
+		}
+		b, s := int(dims[0]), int(dims[1])
+		if b < 1 || b > 4 || s < 1 || s > 8192 {
+			panic("invalid batch")
+		}
+		input := func() net.IntTensor {
+			data := make([]int64, b*s)
+			if err := binary.Read(os.Stdin, binary.LittleEndian, data); err != nil {
+				panic(err)
+			}
+			return net.IntTensor{Shape: []int{b, s}, Data: data}
+		}
+		in := net.Input{InputIds: input(), AttentionMask: input()}
+		start := time.Now()
+		out, err := p.Run(context.Background(), in)
+		ns := time.Since(start).Nanoseconds()
+		if err != nil {
+			panic(err)
+		}
+		t := out.LastHiddenState
+		if len(t.Shape) != 3 || len(t.Data) != b*s*768 {
+			panic("invalid output")
+		}
+		header := [4]int64{int64(t.Shape[0]), int64(t.Shape[1]), int64(t.Shape[2]), ns}
+		for _, x := range []any{header, t.Data} {
+			if err := binary.Write(os.Stdout, binary.LittleEndian, x); err != nil {
+				panic(err)
+			}
+		}
+	}
+}
