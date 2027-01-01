@@ -16,8 +16,8 @@ func TestProjectionDispatch(t *testing.T) {
 	}{
 		{"qkv", width, 3 * width, qkv, qkvAVX2, nil},
 		{"proj", width, width, proj, projAVX2, nil},
-		{"wi", width, 8 * width, wi, wiAVX2, wiAVX512x32},
-		{"wo", 4 * width, width, wo, woAVX2, woAVX512x32},
+		{"wi", width, 8 * width, wi, wiAVX2, wiAVX512},
+		{"wo", 4 * width, width, wo, woAVX2, woAVX512},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			values := func(n int) []float32 {
@@ -36,7 +36,7 @@ func TestProjectionDispatch(t *testing.T) {
 				}
 				tc.fallback(x, w, r, want)
 				if tc.paired != nil && archsimd.X86.AVX512() {
-					count := rows / 3 * 3
+					count := rows - 2
 					tc.paired(x[:count*tc.k], w, r, got[:count*tc.n])
 					if !slices.Equal(got[:count*tc.n], want[:count*tc.n]) {
 						t.Fatalf("%d paired rows differ from AVX2", count)

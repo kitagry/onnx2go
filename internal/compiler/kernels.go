@@ -44,30 +44,22 @@ func vectorAV(values [][headWidth]float32,scores,dst []float32){`, target, lanes
 	e.line("}")
 	projection := func(name string, k, n int, residual bool) {
 		if lanes == 8 && !search {
-			paired := name == "wi" || name == "wo"
-			if paired {
-				e.tile(name+"AVX512x32", k, n, 16, residual, 1, 3, 32)
+			e.line(`func %[1]s(x,w,r,y []float32) {
+ if archsimd.X86.AVX512() {
+  %[1]sAVX512(x,w,r,y)
+ } else {
+  %[1]sAVX2(x,w,r,y)
+ }
+ }`, name)
+			e.tiled(name+"AVX2", k, n, 8, residual, 1)
+			if name == "wi" || name == "wo" {
+				e.pairedPanels(name+"AVX512", k, n, residual)
+			} else {
+				e.tiled(name+"AVX512", k, n, 16, residual, 1)
 			}
-			e.line("func %s(x,w,r,y []float32) {", name)
-			e.line("if !archsimd.X86.AVX512() { %sAVX2(x,w,r,y); return }", name)
-			if paired {
-				e.line("rows:=len(x)/%d", k)
-				e.line("if rows>=12 {")
-				e.line("bulk:=rows/12*12")
-				e.line("%sAVX512x32(x[:bulk*%d],w,r,y)", name, k)
-				e.line("if bulk==rows{return}")
-				e.line("x=x[bulk*%d:];y=y[bulk*%d:]", k, n)
-				if residual {
-					e.line("r=r[bulk*%d:]", n)
-				}
-				e.line("}")
-			}
-			e.line("%sAVX512(x,w,r,y)}", name)
-			e.tile4x16(name+"AVX2", k, n, 8, residual, 1)
-			e.tile4x16(name+"AVX512", k, n, 16, residual, 1)
 			return
 		}
-		e.tile4x16(name, k, n, lanes, residual, max(1, lanes/8))
+		e.tiled(name, k, n, lanes, residual, max(1, lanes/8))
 	}
 	projection("qkv", width, 3*width, false)
 	projection("proj", width, width, !search)
@@ -78,21 +70,33 @@ func vectorAV(values [][headWidth]float32,scores,dst []float32){`, target, lanes
 	projection("wi", width, expansion*width, false)
 	projection("wo", 4*width, width, !search)
 	if !search {
-		e.tile4x16("dense", width, width, lanes, false, max(1, lanes/8))
+		e.tiled("dense", width, width, lanes, false, max(1, lanes/8))
 	}
 	return []byte(e.String())
 }
 
-func (e *emitter) tile4x16(name string, k, n, lanes int, residual bool, unroll int) {
-	e.tile(name, k, n, lanes, residual, unroll, 4, 16)
+func (e *emitter) tiled(name string, k, n, lanes int, residual bool, unroll int) {
+	e.line(`func %s(x,w,r,y []float32){
+ for j:=0;j<%d;j+=16{
+ panel:=(*[%d]float32)(w[j*%d:])
+ for i:=0;i<len(x)/%d;i+=4{`, name, n, k*16, k, k)
+	e.tileRows(k, n, lanes, residual, unroll, 4, 16/lanes)
+	e.line("}}}")
 }
 
-func (e *emitter) tile(name string, k, n, lanes int, residual bool, unroll, rows, cols int) {
-	blocks := cols / lanes
+func (e *emitter) pairedPanels(name string, k, n int, residual bool) {
 	e.line(`func %s(x,w,r,y []float32){
- for j:=0;j<%d;j+=%d{
+ for j:=0;j<%d;j+=32{
  panel:=(*[%d]float32)(w[j*%d:])
- for i:=0;i<len(x)/%d;i+=%d{`, name, n, cols, k*cols, k, k, rows)
+ bulk:=len(x)/%d*6
+ for i:=0;i<bulk;i+=3{`, name, n, k*32, k, k*6)
+	e.tileRows(k, n, 16, residual, 1, 3, 2)
+	e.line("};for i:=bulk;i<len(x)/%d;i+=2{", k)
+	e.tileRows(k, n, 16, residual, 1, 2, 2)
+	e.line("}}}")
+}
+
+func (e *emitter) tileRows(k, n, lanes int, residual bool, unroll, rows, blocks int) {
 	for a := range rows {
 		e.line("row%d:=(*[%d]float32)(x[(i+%d)*%d:])", a, k, a, k)
 	}
@@ -128,5 +132,4 @@ func (e *emitter) tile(name string, k, n, lanes int, residual bool, unroll, rows
 			e.line("c%d_%d%s.Store(y[%s:])", a, b, add, index)
 		}
 	}
-	e.line("}}}")
 }
