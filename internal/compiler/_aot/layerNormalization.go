@@ -25,7 +25,21 @@ func layerNormalization(x, scale, bias Tensor, dim int64, epsilon float32) Tenso
 				squares[j] += squares[j+step]
 			}
 		}
-		inv := 1 / float32(math.Sqrt(float64(squares[0]/float32(n)+epsilon)))
+		variance := squares[0]/float32(n) + epsilon
+		if math.IsInf(float64(variance), 0) {
+			avg := sum / float64(n)
+			var sq float64
+			for _, v := range row {
+				d := float64(v) - avg
+				sq += d * d
+			}
+			inv := 1 / math.Sqrt(sq/float64(n)+float64(epsilon))
+			for j, v := range row {
+				y.Data[i+j] = float32((float64(v)-avg)*inv)*scale.Data[j] + bias.Data[j]
+			}
+			continue
+		}
+		inv := 1 / float32(math.Sqrt(float64(variance)))
 		for j, v := range row {
 			y.Data[i+j] = (v-mean)*inv*scale.Data[j] + bias.Data[j]
 		}

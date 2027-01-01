@@ -93,6 +93,22 @@ class TestTensor(unittest.TestCase):
             (root / "go.mod").write_text("module example.org/client\n\ngo 1.27.0\n")
             subprocess.run(["go", "run", "./cmd/onnx2go", "generate", root / "test.onnx",
                             "--aot", "--output", root / "net"], cwd=ROOT, check=True)
+            (root / "net/limits_test.go").write_text('''package net
+import ("math";"testing")
+func TestLimits(t *testing.T){
+ x:=Tensor{[]int{1,4},[]float32{1e19,-1e19,1e19,-1e19}}
+ scale:=Tensor{[]int{4},[]float32{1,1,1,1}}
+ bias:=Tensor{[]int{4},make([]float32,4)}
+ z:=layerNormalization(x,scale,bias,-1,1e-5)
+ if z.Data[0]!=1 || z.Data[1]!=-1 {t.Errorf("variance overflow: %v",z)}
+ y:=softmax(Tensor{[]int{3},[]float32{0,-87.1,-90}},-1)
+ for i,v:=range []float32{0,-87.1,-90}{
+  if y.Data[i]!=float32(math.Exp(float64(v))){t.Errorf("underflow: %v",y)}
+ }
+}
+''')
+            subprocess.run(["go", "test", "./net"], cwd=root, check=True,
+                           env=dict(os.environ, GOWORK="off", GOFLAGS="-buildvcs=false"))
             code = '''package main
 import ("context";"encoding/binary";"os";"example.org/client/net")
 func write(x any){if err:=binary.Write(os.Stdout,binary.LittleEndian,x);err!=nil{panic(err)}}

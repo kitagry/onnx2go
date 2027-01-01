@@ -9,12 +9,12 @@ func matMul(a, b Tensor) Tensor {
 	require(k == b.Shape[br-2], "MatMul shape")
 	batch := broadcast(a.Shape[:ar-2], b.Shape[:br-2])
 	y := allocate[float32](append(batch, m, n))
+	partial := make([]float32, n)
 	for h := range size(batch) {
 		l := a.Data[offset(h, batch, a.Shape[:ar-2])*m*k:]
 		r := b.Data[offset(h, batch, b.Shape[:br-2])*k*n:]
 		out := y.Data[h*m*n:]
 		for i := range m {
-			partial := make([]float32, n)
 			for start := 0; start < k; start += 256 {
 				for j := start; j < min(k, start+256); j++ {
 					for col := range n {

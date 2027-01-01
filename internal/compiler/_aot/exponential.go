@@ -5,7 +5,7 @@ import "math"
 func fma(x, y, z float32) float32 { return float32(math.FMA(float64(x), float64(y), float64(z))) }
 func exponential(x float32, c [4]float32) float32 {
 	if x < -87 {
-		return 0
+		return float32(math.Exp(float64(x)))
 	}
 	n := fma(x, math.Log2E, 12582912) - 12582912
 	r := fma(n, -.693145752, x)
