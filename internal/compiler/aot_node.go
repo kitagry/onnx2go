@@ -28,7 +28,11 @@ func (a *aotGenerator) node(i int, n *Node) {
 	}
 	var args []string
 	var inputs []aotValue
-	for _, k := range n.In {
+	in := n.In
+	if (n.Op == "Squeeze" && len(in) == 2 || n.Op == "LayerNormalization" && len(in) == 3) && in[len(in)-1] == "" {
+		in = in[:len(in)-1]
+	}
+	for _, k := range in {
 		x := a.lookup(k)
 		inputs = append(inputs, x)
 		args = append(args, x.expr)
@@ -128,7 +132,11 @@ func (a *aotGenerator) node(i int, n *Node) {
 		types(k, 7)
 		check(integer("allowzero", 0) == 0, "unsupported Reshape allowzero")
 	case "Unsqueeze", "Squeeze":
-		types(k, 7)
+		if n.Op == "Squeeze" && len(inputs) == 1 {
+			args = append(args, "IntTensor{}")
+		} else {
+			types(k, 7)
+		}
 		a.sources["axis"] = true
 	case "Slice":
 		check(len(inputs) >= 3 && len(inputs) <= 5, "invalid Slice arity")
@@ -160,7 +168,12 @@ func (a *aotGenerator) node(i int, n *Node) {
 		types(1)
 		args = append(args, fmt.Sprint(integer("axis", -1)))
 	case "LayerNormalization":
-		types(1, 1, 1)
+		if len(inputs) == 2 {
+			types(1, 1)
+			args = append(args, "Tensor{}")
+		} else {
+			types(1, 1, 1)
+		}
 		args = append(args, fmt.Sprint(integer("axis", -1)))
 		eps := float32(1e-5)
 		if attrs["epsilon"] != nil {

@@ -166,7 +166,9 @@ func (a *aotGenerator) weights(g *Graph) {
 	a.data = make([]byte, 0, count)
 	c := &a.code
 	c.WriteString("func weights(data []float32,raw []byte)Program{var p Program\n")
-	for i, t := range tensors {
+	slices.SortStableFunc(tensors, func(a, b *Tensor) int { return int(a.Kind) - int(b.Kind) })
+	floatCount := 0
+	for _, t := range tensors {
 		validateTensor(t)
 		check(t.Kind == 1 || t.Kind == 7, "unsupported constant type")
 		var shape []int
@@ -189,6 +191,7 @@ func (a *aotGenerator) weights(g *Graph) {
 		}
 		field := "weights"
 		if t.Kind == 1 {
+			floatCount += size
 			fmt.Fprintf(c, "p.weights=append(p.weights,Tensor{%#v,data[%d:%d]})\n", shape, start/4, start/4+size)
 		} else {
 			field = "ints"
@@ -198,11 +201,11 @@ func (a *aotGenerator) weights(g *Graph) {
 		v := aotValue{fmt.Sprintf("p.%s[%d]", field, a.counts[t.Kind]), t.Kind, shape}
 		a.counts[t.Kind]++
 		a.constants[t] = v
-		if i < len(g.Weights) {
-			a.define(t.Name, v)
-		}
 	}
-	c.WriteString("return p}\n")
+	for _, t := range g.Weights {
+		a.define(t.Name, a.constants[t])
+	}
+	fmt.Fprintf(c, "return p}\nconst floatCount=%d\n", floatCount)
 }
 func (a *aotGenerator) generate(g *Graph) {
 	inputs := a.fields("Input", g.Inputs)

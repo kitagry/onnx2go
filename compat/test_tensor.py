@@ -44,6 +44,7 @@ def tensor_graph():
     op("Range", "zero batch one", "span")
     op("Unsqueeze", "span axes", "row")
     op("Squeeze", "row axes", "back")
+    op("Squeeze", "axes", "implicit")
     op("ConstantOfShape", "dims", "ones", value=h.make_tensor("", 7, [1], [1]))
     op("Sub", "ids ones", "diff")
     op("Abs", "diff", "absolute")
@@ -71,6 +72,7 @@ def tensor_graph():
     op("Unsqueeze", "x axes", "left")
     op("MatMul", "left transposed", "matrix")
     op("Softmax", "matrix", "scores", axis=2)
+    op("LayerNormalization", "x scale", "unbiased")
     op("LayerNormalization", "x scale bias", "normalized", axis=1, epsilon=1e-5)
     x = h.make_tensor_value_info("ids", 7, ["B", 3])
     model = h.make_model(h.make_graph(nodes, "ops", [x], []), ir_version=9,
@@ -105,6 +107,7 @@ func TestLimits(t *testing.T){
   for i:=range right.Data{right.Data[i]=1}
   for _,v:=range matMul(left,right).Data{if v!=0{t.Fatalf("changed block rounding: %v",v)}}
  }
+ if floatCount!=8{t.Errorf("FP32 elements: %d",floatCount)}
  const n=1<<20
  v:=Tensor{[]int{n},make([]float32,n)}
  w:=Tensor{[]int{n},make([]float32,n)}

@@ -30,7 +30,7 @@ func Load(path string) (Program, error) {
 	if fmt.Sprintf("%x", sha256.Sum256(raw)) != checksum {
 		return Program{}, fmt.Errorf("weight checksum")
 	}
-	data := make([]float32, len(raw)/4)
+	data := make([]float32, floatCount)
 	for i := range data {
 		data[i] = math.Float32frombits(binary.LittleEndian.Uint32(raw[4*i:]))
 	}
