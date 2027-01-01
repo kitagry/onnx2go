@@ -120,3 +120,47 @@ func TestGemmDefaults(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestSharedTransposedWeight(t *testing.T) {
+	m := denseModel()
+	g := m.Graph
+	other := node("Gemm", "w.0", "x", "w", "")
+	other.Attr = g.Nodes[0].Attr
+	g.Nodes = append(g.Nodes, other)
+	g.Outputs = append(g.Outputs, &Value{Name: "w.0", Type: g.Outputs[0].Type})
+	p, err := Analyze(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := Lower(p, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := program.RunMap(map[string]matrix.Tensor{"x": {Rows: 1, Cols: 2, Data: []float32{2, 3}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(out["w.0"].Data, []float32{2, 3, 5}) {
+		t.Fatal(out)
+	}
+	if len(program.Constants) != 2 {
+		t.Fatalf("expected one weight and bias, got %d constants", len(program.Constants))
+	}
+}
+
+func TestGemmBiasInput(t *testing.T) {
+	m := denseModel()
+	g := m.Graph
+	g.Weights = g.Weights[:1]
+	bias := value("bias")
+	one, three := int64(1), int64(3)
+	bias.Type.Tensor.Shape.Dims = []*Dim{{Size: &three}}
+	g.Inputs = append(g.Inputs, bias)
+	if _, err := Analyze(m); err == nil {
+		t.Fatal("accepted rank-one bias input")
+	}
+	bias.Type.Tensor.Shape.Dims = []*Dim{{Size: &one}, {Size: &three}}
+	if _, err := Analyze(m); err != nil {
+		t.Fatal(err)
+	}
+}

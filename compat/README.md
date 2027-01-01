@@ -46,8 +46,9 @@ execution and ORT. Passing rows include the maximum absolute error.
 | MNIST classifier MLP | Generation failed on rank-four input |
 
 The FP32 matrix path accepts Gemm with unit alpha and beta, no A
-transpose, optional constant B transpose and an optional vector or
-single-row bias supplied as an initializer or input. Softmax operates
+transpose and optional transpose of a constant B. The optional bias can
+be a constant vector or a single-row matrix. A bias supplied as a graph
+input must have shape `[1, N]`. Softmax operates
 on matrix rows (axis 1 or -1). The image models still require rank-four
 inputs and flattening or reshaping. BGE needs a different vocabulary,
 and the Japanese embedding graph also uses Loop.

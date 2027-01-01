@@ -174,7 +174,7 @@ func Analyze(m *Model) (plan *Plan, err error) {
 		seen[n] = 1
 		dq := n.Domain == "" && n.Op == "DequantizeLinear"
 		in := n.In
-		if dq && len(in) == 3 && in[2] == "" {
+		if (dq || n.Domain == "" && n.Op == "Gemm") && len(in) == 3 && in[2] == "" {
 			in = in[:2]
 		}
 		for _, x := range in {

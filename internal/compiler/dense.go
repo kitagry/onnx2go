@@ -12,6 +12,7 @@ func (p *Plan) expandDense(source map[string]*Node) {
 			}
 		}
 	}
+	transposed := map[string]string{}
 	nodes := p.Nodes
 	p.Nodes = nil
 	for _, n := range nodes {
@@ -47,7 +48,7 @@ func (p *Plan) expandDense(source map[string]*Node) {
 			}
 		}
 		a, b := n.In[0], n.In[1]
-		if transpose {
+		if transpose && transposed[b] == "" {
 			w := p.Constants[b]
 			check(w != nil && len(w.Dims) == 2, "expected constant matrix for Gemm transB")
 			rows, cols := int(w.Dims[0]), int(w.Dims[1])
@@ -55,13 +56,17 @@ func (p *Plan) expandDense(source map[string]*Node) {
 			for i := range t.Floats {
 				t.Floats[i] = w.float(i%rows*cols + i/rows)
 			}
-			b = fresh(b)
-			p.Constants[b] = t
-			p.Shapes[b] = validateTensor(t)
+			key := fresh(b)
+			transposed[b] = key
+			p.Constants[key] = t
+			p.Shapes[key] = validateTensor(t)
+		}
+		if transpose {
+			b = transposed[b]
 		}
 		product := &Node{Op: "MatMul", In: []string{a, b}, Out: n.Out}
 		p.Nodes = append(p.Nodes, product)
-		if len(n.In) == 3 {
+		if len(n.In) == 3 && n.In[2] != "" {
 			bias := p.Shapes[n.In[2]]
 			check(len(bias) == 1 || len(bias) == 2 && bias[0] == "1", "expected Gemm row bias")
 			product.Out = []string{fresh(n.Out[0])}
