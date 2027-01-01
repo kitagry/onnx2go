@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -30,7 +31,13 @@ class TestWorkspace(unittest.TestCase):
             node("Add", "base last", "d"),
             h.make_node("Split", ["d", "sizes"], ["a", "b"], axis=1),
             h.make_node("Concat", ["a", "b"], ["joined"], axis=1),
-            node("Slice", "joined zero width one", "copy"),
+            node("Unsqueeze", "b one", "wide"),
+            node("Squeeze", "wide one", "narrow"),
+            node("Add", "narrow narrow", "pair"),
+            node("Add", "pair narrow", "triple"),
+            h.make_node("Concat", ["triple", "triple"], ["extra"], axis=1),
+            node("Add", "joined extra", "total"),
+            node("Slice", "total zero width one", "copy"),
             node("MatMul", "copy w", "y"),
         ]
         inputs = [h.make_tensor_value_info("x", 1, ["B", 256])]
@@ -49,14 +56,30 @@ class TestWorkspace(unittest.TestCase):
             subprocess.run(["go", "run", "./cmd/onnx2go", "generate", root / "test.onnx",
                             "--aot", "--output", net], check=True, cwd=Path(__file__).resolve().parents[1])
             code = (net / "model.go").read_text()
-            self.assertEqual(code.count("ws.release(v4)"), 1)
-            self.assertGreater(code.index("ws.release(v4)"), code.index("v11 := add("))
-            for name in ("v13[0]", "v13[1]", "v14"):
-                self.assertEqual(code.count("ws.release(" + name + ")"), 1, name)
-            for name in ("v0", "v1", "v2", "v3", "v16"):
+            releases = {}
+            current = None
+            for line in code.splitlines():
+                if op := re.match(r"\s*(v\d+) :=", line):
+                    current = op[1]
+                if release := re.search(r"ws\.release\(([^)]+)\)", line):
+                    releases.setdefault(release[1], []).append(current)
+            self.assertEqual(releases.get("v4"), ["v11"])
+            self.assertEqual(releases.get("v13[0]"), ["v14"])
+            self.assertEqual(releases.get("v13[1]"), ["v18"])
+            self.assertEqual(releases.get("v14"), ["v20"])
+            for name in ("v0", "v1", "v2", "v3", "v15", "v16", "v22"):
                 self.assertNotIn("ws.release(" + name + ")", code)
             (net / "workspace_test.go").write_text('''package net
 import("context";"slices";"sync";"testing")
+func TestRetainedCapacity(t *testing.T){
+ var ws workspace
+ const limit=1<<22
+ ws.release(Tensor{[]int{512},make([]float32,512,limit)})
+ ws.release(allocate[float32]([]int{1024}))
+ retained:=0
+ for _,buf:=range ws.free{retained+=cap(buf)}
+ if retained>limit{t.Fatal("retained floats",retained)}
+}
 func TestReusedProduct(t *testing.T){
  for _,product:=range []func(Tensor,Tensor,...*workspace)Tensor{matMul,packedProduct}{
   var ws workspace
@@ -81,7 +104,7 @@ func TestRuns(t *testing.T){
   if !slices.Equal(y.Saved.Shape,[]int{b,1,256})||!slices.Equal(y.Y.Shape,[]int{b,48}){t.Error("shape")}
   for _,f:=range x.Data{if f!=v{t.Error("input");break}}
   for _,f:=range y.Saved.Data{if f!=v+1{t.Error("saved",f,v);break}}
-  for _,f:=range y.Y.Data{if f!=256*(3*v*v+2*v+1){t.Error("product",f,v);break}}
+  for _,f:=range y.Y.Data{if f!=1024*(3*v*v+2*v+1){t.Error("product",f,v);break}}
   return y
  }
  first:=run(15,1)
