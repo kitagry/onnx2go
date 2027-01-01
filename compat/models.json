@@ -1,0 +1,109 @@
+[
+  {
+    "repo": "BAAI/bge-small-en-v1.5",
+    "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+    "license": "mit",
+    "path": "onnx/model.onnx",
+    "sha256": "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35",
+    "opsets": {
+      "": 11
+    }
+  },
+  {
+    "repo": "Ritual-Net/iris-classification",
+    "revision": "273d867c65e8e5fa5c64c23dcf19738282452beb",
+    "license": "bsd-3-clause",
+    "path": "iris.onnx",
+    "sha256": "2fd989c146a9ae157f3c7844378c9c0250ba395a0e50890bf6d6b26638a7136e",
+    "opsets": {
+      "": 17
+    }
+  },
+  {
+    "repo": "answerdotai/ModernBERT-base",
+    "revision": "8949b909ec900327062f0ebf497f51aef5e6f0c8",
+    "license": "apache-2.0",
+    "path": "onnx/model.onnx",
+    "sha256": "0f6e8bf251fbf4109d3ba351cefd30b5ea7477f47cd18c1196528dd19fa2b674",
+    "opsets": {
+      "": 14
+    }
+  },
+  {
+    "repo": "donaldsebleung/fashion-mnist-mlp",
+    "revision": "ddb83db7c900adefc29896eaf4f8405d18129a70",
+    "license": "apache-2.0",
+    "path": "fashion-mnist-mlp.onnx",
+    "sha256": "cc7406d1827d6682740940c2fd80ad06b5bf89f154444468a4480efc157cb4ba",
+    "opsets": {
+      "": 18
+    }
+  },
+  {
+    "repo": "hotchpotch/japanese-reranker-xsmall-v2",
+    "revision": "de99fd2f16c7b5df1df1bcc1d9ad2c16d88ce93a",
+    "license": "mit",
+    "path": "onnx/model.onnx",
+    "sha256": "4d668ba88cd62107b6d8c0365313ac4d76030873a0ed99dcbfd5c1636f26ada8",
+    "opsets": {
+      "": 14,
+      "ai.onnx.ml": 5,
+      "ai.onnx.training": 1,
+      "ai.onnx.preview.training": 1,
+      "com.microsoft": 1,
+      "com.microsoft.experimental": 1,
+      "com.microsoft.nchwc": 1,
+      "org.pytorch.aten": 1
+    }
+  },
+  {
+    "repo": "hotchpotch/static-embedding-japanese",
+    "revision": "95b3d9c80a7ccf604e2b5daee7b1b3eed6b1a9d3",
+    "license": "mit",
+    "path": "onnx/model.onnx",
+    "sha256": "5885cfbc1978437bf77e3e24f85376dd0c9c283ec8cd49f862d816341cc53604",
+    "opsets": {
+      "": 14
+    }
+  },
+  {
+    "repo": "intfloat/multilingual-e5-small",
+    "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+    "license": "mit",
+    "path": "onnx/model.onnx",
+    "sha256": "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665",
+    "opsets": {
+      "": 11
+    }
+  },
+  {
+    "repo": "onnxmodelzoo/resnet18-v1-7",
+    "revision": "e7cb849a949bdceba02356b8b923d53cc01108e1",
+    "license": "apache-2.0",
+    "path": "resnet18-v1-7.onnx",
+    "sha256": "4e8f8653e7a2222b3904cc3fe8e304cd8b339ce1d05fd24688162f86fb6df52c",
+    "opsets": {
+      "": 8
+    }
+  },
+  {
+    "repo": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+    "revision": "e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
+    "license": "apache-2.0",
+    "path": "onnx/model.onnx",
+    "sha256": "10f7a088420252b26caf819236ca2c9d2987afd0fc06fec7553b542a5655a05a",
+    "opsets": {
+      "": 14
+    }
+  },
+  {
+    "repo": "tsilva/mnist-classifier-mlp",
+    "revision": "e73e9bcbe06d7521a044e93f7b799b5b03ecf2bd",
+    "license": "mit",
+    "path": "model.onnx",
+    "sha256": "be9a4f4b24d53079e4a69e36e42fad89df1b307535582c03fa617ef4ee90eb71",
+    "opsets": {
+      "": 17
+    }
+  }
+]

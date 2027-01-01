@@ -1,0 +1,25 @@
+package main
+
+import (
+	"context"
+	"encoding/json/v2"
+	"os"
+
+	"example.org/probe/model"
+)
+
+func check(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func main() {
+	m, err := model.Load(os.Args[1])
+	check(err)
+	var input model.Input
+	check(json.UnmarshalRead(os.Stdin, &input, json.RejectUnknownMembers(true)))
+	out, err := m.Run(context.Background(), input)
+	check(err)
+	check(json.MarshalWrite(os.Stdout, out))
+}
