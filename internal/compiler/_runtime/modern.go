@@ -102,6 +102,9 @@ func (m *Model) logits(ctx context.Context, x, z, y []float32, total int) ([]flo
 	dense(z, m.head, nil, y)
 	activation(y)
 	norm(y, m.hn, z)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	out := make([]float32, len(x)/width*vocabulary)
 	for i := 0; i < total; i += 32 {
 		if err := ctx.Err(); err != nil {
@@ -109,16 +112,18 @@ func (m *Model) logits(ctx context.Context, x, z, y []float32, total int) ([]flo
 		}
 		end := min(i+32, len(x)/width)
 		decoder(z[i*width:end*width], m.embed, nil, out[i*vocabulary:end*vocabulary])
-	}
-	out = out[:total*vocabulary]
-	for i := range total {
-		row := out[i*vocabulary : (i+1)*vocabulary]
-		for j, b := range m.bias {
-			row[j] += b
-			if !finite(row[j]) {
-				return nil, errors.New("nonfinite output")
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		for rowIndex := i; rowIndex < min(end, total); rowIndex++ {
+			row := out[rowIndex*vocabulary : (rowIndex+1)*vocabulary]
+			for j, b := range m.bias {
+				row[j] += b
+				if !finite(row[j]) {
+					return nil, errors.New("nonfinite output")
+				}
 			}
 		}
 	}
-	return out, ctx.Err()
+	return out[:total*vocabulary], ctx.Err()
 }

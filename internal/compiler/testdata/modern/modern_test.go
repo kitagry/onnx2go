@@ -133,3 +133,19 @@ func TestModernNorm(t *testing.T) {
 		t.Fatal(x[:len(want)])
 	}
 }
+
+func TestCanceledLogits(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	m := &Model{end: make([]float32, width), head: make([]float32, width*width), hn: make([]float32, width)}
+	x, z, y := make([]float32, 4*width), make([]float32, 4*width), make([]float32, 4*width)
+	allocs := testing.AllocsPerRun(3, func() {
+		out, err := m.logits(ctx, x, z, y, 4)
+		if err != context.Canceled || out != nil {
+			t.Fatalf("canceled logits: %v", err)
+		}
+	})
+	if allocs != 0 {
+		t.Errorf("allocated on cancellation: %g", allocs)
+	}
+}
