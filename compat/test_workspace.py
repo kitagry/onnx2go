@@ -97,15 +97,17 @@ func TestRetainedCapacity(t *testing.T){
 }
 func TestReusedProduct(t *testing.T){
  for _,product:=range []func(Tensor,Tensor,...*workspace)Tensor{matMul,packedProduct}{
-  var ws workspace
-  x:=allocate[float32]([]int{12,256})
-  w:=allocate[float32]([]int{256,48})
-  old:=allocate[float32]([]int{12,48})
-  for i:=range old.Data{old.Data[i]=9}
-  ws.release(old)
-  y:=product(x,w,&ws)
-  if &y.Data[0]!=&old.Data[0]{t.Fatal("missing reuse")}
-  for _,v:=range y.Data{if v!=0{t.Fatal("stale sum",v)}}
+  for _,n:=range []int{48,96}{
+   var ws workspace
+   x:=allocate[float32]([]int{17,256})
+   w:=allocate[float32]([]int{256,n})
+   old:=allocate[float32]([]int{17,n})
+   for i:=range old.Data{old.Data[i]=9}
+   ws.release(old)
+   y:=product(x,w,&ws)
+   if &y.Data[0]!=&old.Data[0]{t.Fatal("missing reuse")}
+   for _,v:=range y.Data{if v!=0{t.Fatal("stale sum",v)}}
+  }
  }
 }
 func TestRuns(t *testing.T){
