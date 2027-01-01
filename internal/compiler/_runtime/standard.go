@@ -7,6 +7,38 @@ import "math"
 func scaleScore(v vector) vector { return v.Div(splat(float32(math.Sqrt(headWidth)))) }
 
 func activation(q []float32) {
+	for ; width == 384 && len(q) >= lanes; q = q[lanes:] {
+		v := loadVec(q)
+		x := v.Div(splat(math.Sqrt2))
+		u := x.Abs().Min(splat(4))
+		// Fit erf(u)/u near zero and the fourth root of erfc(u) in the tail to retain float32 precision.
+		z := u.Mul(u)
+		p := splat(7.8824974e-05)
+		p = z.MulAdd(p, splat(-0.0008018855))
+		p = z.MulAdd(p, splat(0.005189312))
+		p = z.MulAdd(p, splat(-0.026854329))
+		p = z.MulAdd(p, splat(0.11283597))
+		p = z.MulAdd(p, splat(-0.37612626))
+		p = z.MulAdd(p, splat(1.1283791))
+
+		t := u.Sub(splat(1.5))
+		r := splat(-1.5417511e-6)
+		r = t.MulAdd(r, splat(2.0944635e-05))
+		r = t.MulAdd(r, splat(-9.1409354e-05))
+		r = t.MulAdd(r, splat(-2.0185142e-05))
+		r = t.MulAdd(r, splat(0.0012580903))
+		r = t.MulAdd(r, splat(-0.0016143103))
+		r = t.MulAdd(r, splat(-0.012495854))
+		r = t.MulAdd(r, splat(0.032956235))
+		r = t.MulAdd(r, splat(0.06932969))
+		r = t.MulAdd(r, splat(-0.37638503))
+		r = t.MulAdd(r, splat(0.42907524))
+
+		r = r.Mul(r)
+		e := u.Mul(p).IfElse(u.Less(splat(1)), splat(1).Sub(r.Mul(r)))
+		e = e.Mul(splat(-1)).IfElse(x.Less(splat(0)), e)
+		v.Mul(splat(1).Add(e)).Mul(splat(.5)).Store(q)
+	}
 	for i, v := range q {
 		q[i] = v * (1 + float32(math.Erf(float64(v/float32(math.Sqrt2))))) * .5
 	}
