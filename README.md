@@ -27,6 +27,10 @@ Generation folds constant `DequantizeLinear` nodes with signed INT8 data, a posi
 
 Quantization can change rankings. Compare against the same graph with ONNX Runtime optimizations disabled to isolate conversion errors. Optimized ONNX Runtime can fuse projections into `MatMulNBits` and exceed the tolerance below.
 
+## Direct node calls
+
+Use `onnx2go generate model.onnx --output ./net --aot` for default opset 18 FP32 matrices with MatMul, Add (equal shapes or row bias), Relu and inline initializers. Supply `net.Tensor{Shape: []int{rows, cols}, Data: values}` to the typed input. Named dimensions must match. MatMul outputs are limited to 2^30 elements or the platform byte limit, whichever is smaller. Nodes must be in dependency order. The package includes only the operators used and calls them in order without fusion. Choose either `--aot` or `--bert`.
+
 ## Matrix graphs
 
 For default-domain opsets 11–18, the generated package supports FP32 matrices, MatMul, Add, Mul, Relu, initializers and tensor-valued Constant nodes. Add and Mul accept equal shapes or a matching row bias (vector or one row). Outputs and ordinary matrix inputs have rank two. Dimensions must be positive integers or named symbols. Shared symbols must match across inputs. MatMul requires matching inner dimensions at compile time. Other broadcasts, anonymous dimensions, unused nodes, sparse tensors and external data are unsupported.
