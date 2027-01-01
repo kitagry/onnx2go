@@ -132,7 +132,7 @@ cp examples/search/testdata/rerank_test.go rank/ranker/
 
 BGE uses [GoMLX WordPiece](https://github.com/gomlx/go-huggingface/tree/v0.4.58/tokenizers/hftokenizer) (Apache-2.0) and [x/text](https://pkg.go.dev/golang.org/x/text/unicode/norm) (BSD-3-Clause) for CJK compatibility ideographs. The generated math routines adapt [ONNX Runtime MLAS](https://github.com/microsoft/onnxruntime/tree/main/onnxruntime/core/mlas/lib) and include its [MIT license](internal/compiler/_runtime/LICENSE-onnxruntime).
 
-Use an existing, non-vendored Go 1.27 module. Generation leaves `go.mod` and `go.sum` untouched. The CLI checks requirements in the output module and prints a setup command on stderr for missing or older dependencies. It skips active replacements and warns if installing GoMLX would change an active x/text replacement. Review the command before running it, as `go get` can update other requirements.
+Use an existing, non-vendored Go 1.27 module. Generation leaves `go.mod` and `go.sum` untouched. The CLI checks requirements in the output module and prints a setup command on stderr for missing or older dependencies. For GoMLX v0.4.58 it also checks the indirect requirements of the tokenizer package. It skips active replacements and warns if installing GoMLX would change an active x/text replacement. Review the command before running it, as `go get` can update other requirements.
 
 ```sh
 mkdir app

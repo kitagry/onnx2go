@@ -19,10 +19,15 @@ func bgeHint(f *modfile.File) string {
 	} {
 		current := requiredVersion(f, dep.path)
 		if current != "" {
+			target := replacementFor(f, dep.path, current)
+			if dep.path == hf && current == dep.version && target.Path == "" && missingTokenizerImports(f) {
+				args = append(args, dep.path+dep.pkg+"@"+dep.version)
+				continue
+			}
 			if semver.Compare(current, dep.version) >= 0 {
 				continue
 			}
-			if target := replacementFor(f, dep.path, current); target.Path != "" {
+			if target.Path != "" {
 				if dep.path == text && len(args) != 0 && target != replacementFor(f, text, textVersion) {
 					return "GoMLX v0.4.58 requires golang.org/x/text v0.38.0. Review the output module's replace directives and keep the same replacement for that version before installing GoMLX."
 				}
@@ -35,6 +40,18 @@ func bgeHint(f *modfile.File) string {
 		return ""
 	}
 	return "In the output module, run:\n  GOWORK=off go get " + strings.Join(args, " ")
+}
+
+func missingTokenizerImports(f *modfile.File) bool {
+	for _, path := range []string{
+		"github.com/gofrs/flock", "github.com/gomlx/compute", "github.com/google/uuid",
+		"github.com/pkg/errors", "github.com/rivo/uniseg", "golang.org/x/sys",
+	} {
+		if requiredVersion(f, path) == "" {
+			return true
+		}
+	}
+	return false
 }
 
 func requiredVersion(f *modfile.File, path string) string {

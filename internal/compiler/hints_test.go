@@ -17,7 +17,7 @@ func TestBGEHint(t *testing.T) {
 		{"require " + hf + " v0.4.59", textArg},
 		{"require " + text + " v0.39.0", hfArg},
 		{"require " + hf + " v0.4.57\nrequire " + text + " v0.38.0", hfArg},
-		{"require " + hf + " v0.4.58\nrequire " + text + " v0.38.0", ""},
+		{"require " + hf + " v0.4.58\nrequire " + text + " v0.38.0", hfArg},
 		{"require " + hf + " v0.4.57\nreplace " + hf + " v0.4.57 => ./local\nrequire " + text + " v0.39.0", ""},
 		{"require " + hf + " v0.4.59\nrequire " + text + " v0.37.0\nreplace " + text + " => ./local", ""},
 	} {
@@ -60,6 +60,50 @@ func TestBGETransitiveReplacement(t *testing.T) {
 			}
 		} else if !strings.Contains(hint, "go get github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58") {
 			t.Errorf("unexpected hint for %s: %q", tc.rules, hint)
+		}
+	}
+}
+
+func TestTokenizerRequirements(t *testing.T) {
+	const base = `module example.org/app
+
+go 1.27.0
+
+require (
+ github.com/gomlx/go-huggingface v0.4.58
+ github.com/pkg/errors v0.9.1
+ golang.org/x/text v0.38.0
+)
+`
+	const rest = `require (
+ github.com/gofrs/flock v0.13.0
+ github.com/gomlx/compute v0.1.49
+ github.com/google/uuid v1.6.0
+ github.com/rivo/uniseg v0.4.7
+ golang.org/x/sys v0.48.0
+)
+`
+	for _, tc := range []struct {
+		mod     string
+		missing bool
+	}{
+		{base, true},
+		{base + rest, false},
+		{base + strings.Replace(rest, " github.com/google/uuid v1.6.0", "", 1), true},
+		{base + "replace github.com/gomlx/go-huggingface => ./local\n", false},
+		{strings.Replace(base, "v0.4.58", "v0.4.59", 1), false},
+	} {
+		f, err := modfile.Parse("go.mod", []byte(tc.mod), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hint := bgeHint(f)
+		if tc.missing {
+			if !strings.HasSuffix(hint, "go get github.com/gomlx/go-huggingface/tokenizers/hftokenizer@v0.4.58") {
+				t.Errorf("missing package hint: %q", hint)
+			}
+		} else if hint != "" {
+			t.Errorf("unexpected hint: %q", hint)
 		}
 	}
 }
