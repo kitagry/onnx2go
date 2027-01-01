@@ -174,7 +174,7 @@ func Analyze(m *Model) (plan *Plan, err error) {
 		seen[n] = 1
 		dq := n.Domain == "" && n.Op == "DequantizeLinear"
 		in := n.In
-		if dq && len(in) == 3 && in[2] == "" {
+		if (dq || n.Domain == "" && n.Op == "Gemm") && len(in) == 3 && in[2] == "" {
 			in = in[:2]
 		}
 		for _, x := range in {
@@ -224,6 +224,7 @@ func Analyze(m *Model) (plan *Plan, err error) {
 		for k, t := range p.Constants {
 			check(t.Kind == 1 && (len(t.Dims) == 1 || len(t.Dims) == 2), "expected FP32 vector or matrix %q", k)
 		}
+		p.expandDense(source)
 		for i, n := range p.Nodes {
 			op, ok := operators[n.Op]
 			check(ok && n.Domain == "" && len(n.Attr) == 0 && len(n.In) == op.arity && len(n.Out) == 1, "node %d %s::%s (%q): unsupported operator or signature", i, n.Domain, n.Op, n.Out[0])
@@ -254,6 +255,12 @@ type operator struct {
 var operators = map[string]operator{
 	"OptionalGetElement": {1, func(a, b []string) []string { return a }},
 	"Add":                {2, broadcast}, "Mul": {2, broadcast}, "Relu": {1, func(a, b []string) []string { return a }},
+	"Softmax": {1, func(a, b []string) []string {
+		if len(a) != 2 {
+			return nil
+		}
+		return a
+	}},
 	"MatMul": {2, func(a, b []string) []string {
 		if len(a) == 2 && len(b) == 2 && a[1] == b[0] {
 			return []string{a[0], b[1]}
