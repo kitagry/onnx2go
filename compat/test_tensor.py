@@ -212,7 +212,7 @@ func main(){
                     self.assertEqual((net / (other.lower() + ".go")).exists(), name == other)
 
     def test_erf_rounding(self):
-        for mode in ("continuous", "public", "shared", "cast", "equal"):
+        for mode in ("continuous", "public", "shared", "cast", "equal", "sqrt", "denominator"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / "go.mod").write_text("module example.org/client\n\ngo 1.27.0\n")
@@ -231,6 +231,12 @@ func main(){
                 elif mode == "equal":
                     nodes.append(h.make_node("Equal", ["y", "x"], ["z"]))
                     outputs.append(h.make_tensor_value_info("z", 9, [4]))
+                elif mode == "sqrt":
+                    nodes.append(h.make_node("Sqrt", ["y"], ["z"]))
+                    outputs.append(h.make_tensor_value_info("z", 1, [4]))
+                elif mode == "denominator":
+                    nodes.append(h.make_node("Div", ["x", "y"], ["z"]))
+                    outputs.append(h.make_tensor_value_info("z", 1, [4]))
                 scale = h.make_tensor("scale", 1, [], [np.sqrt(2)])
                 graph = h.make_graph(nodes, "test", [h.make_tensor_value_info("x", 1, [4])],
                                      outputs, [scale])
@@ -243,14 +249,14 @@ func main(){
                 self.assertEqual(":= divForErf(" in code, mode == "continuous")
                 self.assertEqual(":= div(" in code, mode != "continuous")
                 self.assertEqual(code.count(":= erf("), 1)
-                data = np.array([0, -1.5, .3, 41], dtype="<f4")
+                data = np.array([.03, -1.5, .3, 41], dtype="<f4")
                 session = ort.InferenceSession(model.SerializeToString(), providers=["CPUExecutionProvider"])
                 expected = session.run(None, {"x": data})
                 src = '''package main
 import ("context";"encoding/binary";"os";"example.org/client/net")
 func main(){
  p,err:=net.Load("net/weights.bin");if err!=nil{panic(err)}
- out,err:=p.Run(context.Background(),net.Input{X:net.Tensor{Shape:[]int{4},Data:[]float32{0,-1.5,.3,41}}})
+ out,err:=p.Run(context.Background(),net.Input{X:net.Tensor{Shape:[]int{4},Data:[]float32{.03,-1.5,.3,41}}})
  if err!=nil{panic(err)}
 '''
                 for value in outputs:

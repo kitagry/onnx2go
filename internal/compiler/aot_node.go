@@ -216,7 +216,7 @@ func (a *aotGenerator) node(i int, n *Node) {
 	}
 }
 
-// Match MLAS rounding only for private normalization values that cannot reach a discrete decision.
+// Match MLAS rounding only for private normalization values that cannot reach a discrete or domain-sensitive operation.
 func erfInputs(g *Graph) map[string]bool {
 	uses := map[string]int{}
 	public := map[string]bool{}
@@ -242,11 +242,14 @@ func erfInputs(g *Graph) map[string]bool {
 		if n.Op == "Shape" {
 			continue
 		}
-		discrete := n.Op == "Equal" || n.Op == "LessOrEqual" || n.Op == "Cast"
-		for _, out := range n.Out {
-			discrete = discrete || sensitive[out]
+		if n.Op == "Div" && len(n.In) == 2 {
+			sensitive[n.In[1]] = true
 		}
-		if discrete {
+		strict := n.Op == "Sqrt" || n.Op == "Equal" || n.Op == "LessOrEqual" || n.Op == "Cast"
+		for _, out := range n.Out {
+			strict = strict || sensitive[out]
+		}
+		if strict {
 			for _, k := range n.In {
 				sensitive[k] = true
 			}

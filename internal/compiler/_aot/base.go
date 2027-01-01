@@ -82,11 +82,19 @@ func require(ok bool, msg string) {
 func size(shape []int) int {
 	n := 1
 	for _, d := range shape {
-		require(d > 0 && d <= min(math.MaxInt/8, 1<<30)/n, "invalid or oversized shape")
+		require(d > 0 && d <= (1<<30)/n, "invalid or oversized shape")
 		n *= d
 	}
 	return n
 }
 func allocate[T scalar](shape []int) tensor[T] {
-	return tensor[T]{shape, make([]T, size(shape))}
+	n := size(shape)
+	var item T
+	switch any(item).(type) {
+	case float32:
+		require(n <= math.MaxInt/4, "oversized FP32 tensor")
+	case int64:
+		require(n <= math.MaxInt/8, "oversized INT64 tensor")
+	}
+	return tensor[T]{shape, make([]T, n)}
 }
