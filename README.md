@@ -73,11 +73,14 @@ Supply the original files from the indicated revision and export the correspondi
 | intfloat/multilingual-e5-small | `614241f622f53c4eeff9890bdc4f31cfecc418b3` | `E5_MODEL` | `E5_TOKENIZER` |
 | [sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) | `e8f8c211226b894fcb81acc59f3b34ba3efd5f42` | `MINILM_MODEL` | `MINILM_TOKENIZER` |
 
-Export absolute paths. Use an amd64 CPU supporting v3 or v4. Set `GOAMD64=v4` only on supported CPUs.
+Export absolute paths. Regenerate existing encoder packages to include the Linux arm64 NEON kernels. All three encoders require Go 1.27's experimental SIMD support at build time. The target selects the kernels at compile time.
 
 ```sh
-export CGO_ENABLED=0 GOEXPERIMENT=simd GOAMD64=v3
+export CGO_ENABLED=0 GOEXPERIMENT=simd
+if [ "$(go env GOARCH)" = amd64 ]; then export GOAMD64=v3; fi
 ```
+
+On amd64, use a v3-capable CPU or set `GOAMD64=v4` on a v4-capable CPU. On Linux arm64, use the commands below directly. To cross-compile a generated command, prefix its `go build` with `GOOS=linux GOARCH=arm64` and run the binary on the target with its weights and tokenizer.
 
 The following examples use a fresh directory outside any module. Save the source path for verification.
 
@@ -156,6 +159,8 @@ A single inference splits projection rows and attention heads across up to four 
 Tune the worker count under concurrent load. More slots reduce queueing but retain more scratch space and can slow each inference. Count successful rankings within the deadline across all requests, including fallbacks in the denominator.
 
 ## Verification
+
+Linux arm64 CI runs a synthetic single-layer reranker. To reproduce its benchmark on arm64, run `BENCH_ENCODER=1 go test -count=1 -v -run '^TestGeneratedEncoder$' ./internal/compiler`. It measures a seven-token input with typed `Run` and with `RunTokens` reusing scratch space. Full-model correctness was checked under QEMU. Full-model throughput on arm64 hardware remains unmeasured.
 
 ```sh
 for dir in rank search mini; do

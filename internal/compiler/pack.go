@@ -121,7 +121,7 @@ func encoderFiles(files map[string][]byte, p *Plan, path string) error {
 			names = append(names, "e5")
 		}
 	} else {
-		names = append(names, "gelu", "reranker", "api")
+		names = append(names, "gelu", "finite_amd64", "finite_arm64", "reranker", "api")
 	}
 	for _, name := range names {
 		data, err := sources.ReadFile("_runtime/" + name + ".go")
@@ -151,6 +151,7 @@ func encoderFiles(files map[string][]byte, p *Plan, path string) error {
 	}
 	files["plan_gen.go"] = []byte(plan.String())
 	files["out/"+binaryName] = w.data
+	files["neon_arm64.go"] = kernels(width, head, 4, enc.Search)
 	files["v3_gen.go"] = kernels(width, head, 8, enc.Search)
 	files["v4_gen.go"] = kernels(width, head, 16, enc.Search)
 	if !enc.Search {

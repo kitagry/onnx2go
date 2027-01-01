@@ -45,3 +45,13 @@ jobs:
           grep -q -- '--- PASS: TestImport ' tests.log
           grep -q -- '--- PASS: TestConcurrentRun ' tests.log
           test "$(grep -c -- '--- PASS: TestConcurrentRun/shared' tests.log)" = 8
+      - name: Run and benchmark a synthetic encoder
+        env:
+          CGO_ENABLED: '0'
+          BENCH_ENCODER: '1'
+        shell: bash
+        run: |
+          go test -count=1 -v -run '^TestGeneratedEncoder$' ./internal/compiler | tee encoder.log
+          grep -q -- '--- PASS: TestGeneratedEncoder ' encoder.log
+          grep -q -- '--- PASS: TestRun ' encoder.log
+          grep -q -- 'BenchmarkEncoder.*ns/op' encoder.log

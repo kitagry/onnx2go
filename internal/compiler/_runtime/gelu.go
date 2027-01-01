@@ -2,10 +2,8 @@
 
 package main
 
-import "math"
-
 func fastGelu(x vector) vector {
-	if x.Abs().LessEqual(splat(math.MaxFloat32)).ToBits() != (1<<lanes)-1 {
+	if !allFinite(x) {
 		panic("non-finite GELU input")
 	}
 	u := x.Min(splat(5)).Max(splat(-5))

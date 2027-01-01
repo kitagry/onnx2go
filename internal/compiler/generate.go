@@ -78,6 +78,11 @@ func GeneratePackage(raw []byte, dir string, override *string) error {
 	if err != nil {
 		return err
 	}
+	return generatePlan(p, dir, pkg, path, standalone)
+}
+
+func generatePlan(p *Plan, dir, pkg, path string, standalone bool) error {
+	var err error
 	files := map[string][]byte{}
 	if standalone {
 		files["go.mod"] = []byte("module model\n\ngo 1.27.0\n")
