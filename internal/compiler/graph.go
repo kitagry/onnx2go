@@ -100,7 +100,9 @@ func (t *Tensor) integer(i int) int64 {
 	return t.Ints[i]
 }
 
-func Analyze(m *Model) (plan *Plan, err error) {
+func Analyze(m *Model) (*Plan, error) { return analyze(m, false) }
+
+func analyze(m *Model, bert bool) (plan *Plan, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			if msg, ok := v.(invalid); ok {
@@ -120,7 +122,9 @@ func Analyze(m *Model) (plan *Plan, err error) {
 		sets[s.Domain] = s.Version
 	}
 	check(sets[""] >= 11 && sets[""] <= 18, "unsupported opset %d", sets[""])
-	if len(g.Outputs) == 1 && g.Outputs[0].Name == "sentence_embedding" && len(g.Nodes) > 0 && g.Nodes[len(g.Nodes)-1].Op == "Loop" {
+	if bert {
+		check(len(sets) == 1 && sets[""] == 14 && len(g.Inputs) == 3, "expected three BERT inputs and default opset 14")
+	} else if len(g.Outputs) == 1 && g.Outputs[0].Name == "sentence_embedding" && len(g.Nodes) > 0 && g.Nodes[len(g.Nodes)-1].Op == "Loop" {
 		return analyzeStaticEmbedding(m), nil
 	}
 	p := &Plan{Optional: map[string]bool{}, Defaults: map[string]*Tensor{}, Shapes: map[string][]string{}, Constants: map[string]*Tensor{}}
@@ -221,8 +225,9 @@ func Analyze(m *Model) (plan *Plan, err error) {
 	}
 	if len(g.Inputs) > 0 && inputs[0].Type.Tensor.Kind == 7 {
 		check(len(p.Optional) == 0, "unsupported optional encoder input")
-		p.Encoder = matchEncoder(p, source, g, sets)
+		p.Encoder = matchEncoder(p, source, g, sets, bert)
 	} else {
+		check(!bert, "expected INT64 BERT inputs")
 		if len(inputs) == 1 && inputs[0].Type.Tensor.Kind == 1 && len(p.Shapes[p.Inputs[0]]) == 4 {
 			p.flattenImage(sets[""])
 		}
