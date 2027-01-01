@@ -197,6 +197,41 @@ out/search.test -test.run '^$' -test.bench '^BenchmarkE5$' -test.benchtime=3x -t
 
 ## Compare with ONNX Runtime
 
+### CPU comparison from Go
+
+Run from the repository root on Linux with Python 3.10+, a C compiler, the [pinned inputs](#inputs) and the CPU shared library from ONNX Runtime 1.32.0. Set `ORT_LIB` to its absolute path. Select eight logical CPUs on separate cores.
+
+```sh
+python3 -m unittest discover -s bench
+CGO_ENABLED=1 GOEXPERIMENT=simd GOAMD64=v3 GOWORK=off OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+  taskset -c 0-7 python3 bench/cpu.py
+```
+
+The script builds temporary test modules with `onnxruntime_go` v1.38.1. Both paths use the same Go tokenizer and FP32 graphs. Core starts at token IDs. Full adds tokenization. Both stop at logits or masked mean, L2-normalized embeddings. ORT includes cgo, tensor wrapping, output copying and Go pooling for search. Go reuses scratch per client. Scores and sorting are outside the timers. Each pair must match IDs, masks and order exactly and pass the [numerical checks](#verification).
+
+One or eight closed-loop clients share one model, with one CPU per client in the affinity set and matching GOMAXPROCS. Each request uses one compute thread. ORT enables all graph optimizations with intra/inter-op threads set to one. Each fresh process checks one result, warms up three times per client and times 104 requests. Four rounds alternate engine order. Each JSON line lists runs and column medians in this order — nearest-rank p50 and p95 (ms), requests/s including output checks, percent within 100 ms, process peak RSS (MiB) and initialization (ms including tokenizer). Generation is timed separately in seconds.
+
+Linux amd64, Go 1.27.3 v3 SIMD, compiler commit `8fddd51`. One synthetic Japanese query and two short documents, repeated with no external queue. Each cell shows **onnx2go / ORT**. All requests finished within 100 ms. Brackets give the range of run p95s.
+
+| Model (batch × padded length) | Clients | Scope | p50 ms | p95 ms [range] | QPS | Peak MiB |
+|---|---:|---|---:|---:|---:|---:|
+| Reranker (2 × 11) | 1 | core | 5.06 / 4.57 | 5.29 [5.2–7.0] / 4.77 [4.7–4.9] | 196.6 / 218.7 | 174 / 308 |
+| Reranker (2 × 11) | 1 | full | 4.91 / 4.72 | 5.18 [5.0–5.4] / 5.05 [4.8–5.5] | 202.0 / 209.9 | 178 / 309 |
+| Reranker (2 × 11) | 8 | core | 5.78 / 5.29 | 7.66 [6.9–7.9] / 5.54 [5.5–7.7] | 1297.1 / 1461.7 | 178 / 306.5 |
+| Reranker (2 × 11) | 8 | full | 5.84 / 5.58 | 8.25 [7.6–11.7] / 10.14 [7.5–13.2] | 1247.0 / 1253.7 | 177 / 307.5 |
+| E5 (3 × 12) | 1 | core | 46.93 / 12.91 | 47.95 [47.8–48.4] / 13.73 [13.3–13.9] | 21.3 / 76.9 | 541 / 938 |
+| E5 (3 × 12) | 1 | full | 46.62 / 13.01 | 49.57 [47.3–61.2] / 14.05 [12.9–15.4] | 21.1 / 76.1 | 541 / 938 |
+| E5 (3 × 12) | 8 | core | 51.32 / 15.26 | 61.99 [54.7–66.6] / 18.11 [17.5–30.6] | 147.2 / 489.5 | 533 / 929.5 |
+| E5 (3 × 12) | 8 | full | 50.28 / 14.60 | 57.20 [54.8–64.8] / 17.55 [16.9–18.4] | 151.0 / 504.8 | 533 / 929 |
+| MiniLM (3 × 10) | 1 | core | 36.16 / 11.10 | 38.33 [36.7–47.2] / 11.86 [11.3–12.4] | 27.3 / 89.4 | 534 / 930.5 |
+| MiniLM (3 × 10) | 1 | full | 37.09 / 11.85 | 39.80 [38.4–46.1] / 13.47 [12.1–14.4] | 26.7 / 82.6 | 530 / 927 |
+| MiniLM (3 × 10) | 8 | core | 42.49 / 13.84 | 51.77 [49.8–53.2] / 24.32 [15.5–27.3] | 177.9 / 501.8 | 519.5 / 916 |
+| MiniLM (3 × 10) | 8 | full | 41.11 / 13.68 | 49.82 [45.8–60.5] / 15.41 [14.2–18.1] | 185.2 / 554.2 | 520 / 916 |
+
+ORT delivered about three times the search throughput with eight clients. The reranker had similar full throughput and overlapping p95 ranges. Go used less peak RSS in every case. Peak RSS includes loading and native allocations. These short batches cannot predict queueing or longer inputs.
+
+### Python comparison
+
 On Linux, install the Python verification dependencies above and set the model, tokenizer and SIMD variables as for generation. Choose one to four CPUs with `taskset`. Use the same request and CPU list for repeat runs.
 
 ```sh
