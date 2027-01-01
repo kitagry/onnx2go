@@ -2,7 +2,7 @@ package model
 
 import "slices"
 
-func slice[T scalar](x tensor[T], starts, ends IntTensor, opts ...IntTensor) tensor[T] {
+func slice[T scalar](pool *workspace, x tensor[T], starts, ends IntTensor, opts ...IntTensor) tensor[T] {
 	require(len(starts.Shape) == 1 && len(starts.Data) == 1 && slices.Equal(starts.Shape, ends.Shape), "expected single Slice axis")
 	for _, v := range opts {
 		require(slices.Equal(v.Shape, starts.Shape), "Slice parameters")
@@ -23,7 +23,7 @@ func slice[T scalar](x tensor[T], starts, ends IntTensor, opts ...IntTensor) ten
 	lo, hi := bound(starts.Data[0]), bound(ends.Data[0])
 	s := slices.Clone(x.Shape)
 	s[j] = hi - lo
-	y := allocate[T](s)
+	y := allocate[T](s, pool)
 	width := size(s[j+1:])
 	for i := range size(s[:j]) {
 		copy(y.Data[i*s[j]*width:], x.Data[(i*x.Shape[j]+lo)*width:][:s[j]*width])

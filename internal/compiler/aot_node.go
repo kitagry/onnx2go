@@ -213,6 +213,15 @@ func (a *aotGenerator) node(i int, n *Node) {
 	}
 	check(len(attrs) == 0, "unsupported %s attributes", n.Op)
 	a.sources[op] = true
+	if n.Op == "Split" || n.Op == "Slice" || n.Op == "Concat" {
+		pool := "nil"
+		if a.sources["release"] && k == 1 {
+			pool = "&ws"
+		}
+		args = append([]string{pool}, args...)
+	} else if a.sources["release"] && k == 1 && usesWorkspace(n.Op) {
+		args = append(args, "&ws")
+	}
 	name := fmt.Sprintf("v%d", i)
 	fmt.Fprintf(&a.code, "if err:=ctx.Err();err!=nil{return Output{},err}\n%s:=%s(%s)\n", name, fn, strings.Join(args, ","))
 	for j, key := range n.Out {

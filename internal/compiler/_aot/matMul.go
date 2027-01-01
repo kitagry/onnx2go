@@ -2,13 +2,14 @@ package model
 
 import "math"
 
-func matMul(a, b Tensor) Tensor {
+func matMul(a, b Tensor, pool ...*workspace) Tensor {
 	ar, br := len(a.Shape), len(b.Shape)
 	require(ar >= 2 && br >= 2, "MatMul rank")
 	m, k, n := a.Shape[ar-2], a.Shape[ar-1], b.Shape[br-1]
 	require(k == b.Shape[br-2], "MatMul shape")
 	batch := broadcast(a.Shape[:ar-2], b.Shape[:br-2])
-	y := allocate[float32](append(batch, m, n))
+	y := allocate[float32](append(batch, m, n), pool...)
+	clear(y.Data)
 	partial := make([]float32, n)
 	for h := range size(batch) {
 		l := a.Data[offset(h, batch, a.Shape[:ar-2])*m*k:]

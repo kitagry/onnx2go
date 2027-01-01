@@ -1,7 +1,7 @@
 package model
 
-func erf(x Tensor) Tensor {
-	y := allocate[float32](x.Shape)
+func erf(x Tensor, pool ...*workspace) Tensor {
+	y := allocate[float32](x.Shape, pool...)
 	start := erfBlocks(x.Data, y.Data)
 	for i := start; i < len(x.Data); i++ {
 		z := x.Data[i]

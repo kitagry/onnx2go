@@ -4,7 +4,7 @@ package model
 
 import "simd/archsimd"
 
-func flatBinary[T float32 | int64](x, y tensor[T], op func(archsimd.Float32x16, archsimd.Float32x16) archsimd.Float32x16, tail func(float32, float32) float32) (tensor[T], bool) {
+func flatBinary[T float32 | int64](x, y tensor[T], op func(archsimd.Float32x16, archsimd.Float32x16) archsimd.Float32x16, tail func(float32, float32) float32, pool ...*workspace) (tensor[T], bool) {
 	a, ok := any(x.Data).([]float32)
 	if !ok {
 		return tensor[T]{}, false
@@ -20,7 +20,7 @@ func flatBinary[T float32 | int64](x, y tensor[T], op func(archsimd.Float32x16, 
 	if size(shape) != len(a) {
 		return tensor[T]{}, false
 	}
-	z := allocate[T](shape)
+	z := allocate[T](shape, pool...)
 	d := any(z.Data).([]float32)
 	i := 0
 	if len(b) == 1 {

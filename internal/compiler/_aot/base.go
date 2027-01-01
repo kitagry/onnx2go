@@ -91,14 +91,39 @@ func size(shape []int) int {
 	}
 	return n
 }
-func allocate[T scalar](shape []int) tensor[T] {
+func allocate[T scalar](shape []int, pool ...*workspace) tensor[T] {
 	n := size(shape)
 	var item T
 	switch any(item).(type) {
 	case float32:
 		require(n <= math.MaxInt/4, "oversized FP32 tensor")
+		if len(pool) > 0 && pool[0] != nil && n >= minBufferSize {
+			return tensor[T]{shape, any(pool[0].take(n)).([]T)}
+		}
 	case int64:
 		require(n <= math.MaxInt/8, "oversized INT64 tensor")
 	}
 	return tensor[T]{shape, make([]T, n)}
+}
+
+const minBufferSize = 512
+
+type workspace struct{ free [16][]float32 }
+
+func (w *workspace) take(n int) []float32 {
+	best := -1
+	for j, d := range &w.free {
+		if cap(d) >= n && (best < 0 || cap(d) < cap(w.free[best])) {
+			best = j
+			if cap(d) == n {
+				break
+			}
+		}
+	}
+	if best < 0 {
+		return make([]float32, n)
+	}
+	d := w.free[best]
+	w.free[best] = nil
+	return d[:n]
 }

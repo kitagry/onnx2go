@@ -12,8 +12,8 @@ func commonRun(a, b []int) int {
 	return n
 }
 
-func binaryOp[T, U scalar](a, b tensor[T], fn func(T, T) U) tensor[U] {
-	y := allocate[U](broadcast(a.Shape, b.Shape))
+func binaryOp[T, U scalar](a, b tensor[T], fn func(T, T) U, pool ...*workspace) tensor[U] {
+	y := allocate[U](broadcast(a.Shape, b.Shape), pool...)
 	switch {
 	case len(a.Data) == len(y.Data) && len(b.Data) == len(y.Data):
 		for i, x := range a.Data {
