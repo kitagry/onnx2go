@@ -66,3 +66,31 @@ func TestBERTEmbeddings(t *testing.T) {
 		})
 	}
 }
+
+func TestBERTMode(t *testing.T) {
+	if _, err := analyze(example(), true); err == nil {
+		t.Fatal("accepted matrix as BERT")
+	}
+	p := &Plan{Encoder: &Encoder{BERT: true, MiniLM: true, Fields: []string{"word", "type", "pos", "scale", "bias"}}, Constants: map[string]*Tensor{}, Outputs: []string{"last_hidden_state"}}
+	for i, k := range p.Encoder.Fields {
+		rows := []int64{30522, 2, 512, 1, 1}[i]
+		p.Constants[k] = &Tensor{Kind: 1, Dims: []int64{rows, 384}, Raw: make([]byte, 4*rows*384)}
+	}
+	if p.modelRequirements() != (modelRequirements{}) {
+		t.Fatal("selected fixed model")
+	}
+	files := map[string][]byte{}
+	if err := encoderFiles(files, p, "model"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"cmd/search/main.go", "pool.go", "token.go", "tokenfile.go", "search_text.go", "bge.go", "batch.go", "cmd/rerank/main.go"} {
+		if _, ok := files[name]; ok {
+			t.Fatal(name)
+		}
+	}
+	for _, name := range []string{"out/bert.bin", "search.go", "standard.go", "plan_gen.go"} {
+		if len(files[name]) == 0 {
+			t.Fatal(name)
+		}
+	}
+}
