@@ -56,6 +56,9 @@ func generateAOT(raw []byte, dir string, override *string, opts aotOptions) (err
 		files["go.mod"] = []byte("module model\n\ngo 1.27.0\n")
 	}
 	if a.sources["cos"] || a.sources["sin"] {
+		a.sources["fused_arm64"] = true
+		a.sources["angles_arm64"] = true
+		a.sources["angles_default"] = true
 		src, err := sources.ReadFile("_runtime/rope.go")
 		if err != nil {
 			return err
@@ -74,6 +77,13 @@ func generateAOT(raw []byte, dir string, override *string, opts aotOptions) (err
 		if op == "finite" || a.sources[op] {
 			a.sources[op+"_amd64"] = true
 			a.sources[op+"_default"] = true
+		}
+	}
+	for _, op := range []string{"softmax", "layerNormalization"} {
+		if a.sources[op] {
+			a.sources["fused_arm64"] = true
+			a.sources[op+"Order_arm64"] = true
+			a.sources[op+"Order_default"] = true
 		}
 	}
 	if a.sources["add"] || a.sources["mul"] {

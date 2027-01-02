@@ -146,7 +146,7 @@ func TestBroadcastBlocks(t *testing.T){
 }
 ''')
             (root / "net/limits_test.go").write_text('''package net
-import ("math";"testing")
+import ("math";"runtime";"testing")
 func TestFlatMath(t *testing.T){
  for _,n:=range []int{1,15,16,17,32,63,97,1025}{
   x:=allocate[float32]([]int{1,n})
@@ -250,6 +250,14 @@ func TestNormalization(t *testing.T){
     c:=(lanes[1]+lanes[5])+(lanes[3]+lanes[7])
     variance:=(a+c)/float32(n)+1e-5
     inv:=1/float32(math.Sqrt(float64(variance)))
+    var center,moment float32
+    for j,v:=range row{
+     delta:=v-center
+     center+=float32(delta/float32(j+1))
+     moment=delta*(v-center)+moment
+    }
+    deviation:=float32(math.Sqrt(float64(float32(moment/float32(n))+1e-5)))
+    ordered:=runtime.GOARCH=="arm64"&&n<=4096&&deviation<=math.MaxFloat32&&(b.Data==nil||len(b.Shape)==1)
     for j,v:=range row{
      z:=(v-mean)*inv
      if n>4096||math.IsInf(float64(variance),0){
@@ -257,6 +265,10 @@ func TestNormalization(t *testing.T){
      }
      want:=float32(z*scale.Data[j])
      if len(b.Shape)==1{want+=b.Data[j]}else if b.Data!=nil{want+=b.Data[r]}
+     if ordered{
+      want=float32((v-center)/deviation)*scale.Data[j]
+      if b.Data!=nil{want=float32((v-center)/deviation)*scale.Data[j]+b.Data[j]}
+     }
      if got.Data[r*n+j]!=want{t.Fatal(n,r,j,got.Data[r*n+j],want)}
     }
    }
@@ -412,7 +424,7 @@ func main(){
                 self.assertEqual((net / "exponential.go").exists(), name in ("Erf", "Softmax"))
                 if name == "Softmax":
                     (net / "softmax_test.go").write_text('''package net
-import ("math";"testing";"slices")
+import ("math";"runtime";"testing";"slices")
 func TestSoftmaxRows(t *testing.T){
  for _,n:=range []int{1,15,16,17,20,31,32,33,255,256,257,258,4097,65536}{
   x:=allocate[float32]([]int{3,n})
@@ -443,6 +455,12 @@ func TestSoftmaxRows(t *testing.T){
    }
    total:=sums[0]
    if n>256{total=float32(wide)}
+   if runtime.GOARCH=="arm64"&&n<=4096{
+    var lanes [4]float32
+    for j,v:=range ref[:n&^3]{lanes[j%4]+=v}
+    total=(lanes[0]+lanes[1])+(lanes[2]+lanes[3])
+    for _,v:=range ref[n&^3:]{total+=v}
+   }
    for j,v:=range ref{if y.Data[i+j]!=v*(1/total){t.Fatal(n,i,j,y.Data[i+j],v*(1/total))}}
   }
  }

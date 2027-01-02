@@ -6,7 +6,7 @@ func cos(a tensor[float32]) tensor[float32] {
 	y := allocate[float32](a.Shape)
 	for i, x := range a.Data {
 		if x >= -8192 && x <= 8192 {
-			_, v := rotaryAngles(x)
+			_, v := angles(x)
 			y.Data[i] = v
 			continue
 		}
