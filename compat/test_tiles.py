@@ -211,7 +211,7 @@ func TestPanelWidth(t *testing.T){
 func TestOverwrite(t *testing.T){
  for _,n:=range []int{48,96,192}{
   for _,k:=range []int{256,512,768}{
-   for m:=1;m<=9;m++{
+   for _,m:=range []int{1,2,3,4,5,6,7,8,9,15,16,17,19,20,31,32,33,35}{
     x,w:=allocate[float32]([]int{m,k}),allocate[float32]([]int{k,n})
     for i:=range x.Data{x.Data[i]=float32(i%113-56)/16}
     for i:=range w.Data{w.Data[i]=float32(i%83-41)/32}
