@@ -2,11 +2,11 @@ package model
 
 import "context"
 
-func loopRows(ctx context.Context, trip, starts, ends, ids IntTensor, table Tensor, declared int, scan []int, dims map[int]int) (Tensor, error) {
+func loopRows(ctx context.Context, trip, starts, ends, ids IntTensor, table Tensor, declared int, scan []int, dims map[int]int, allowEmpty bool) (Tensor, error) {
 	if err := ctx.Err(); err != nil {
 		return Tensor{}, err
 	}
-	require(len(trip.Shape) == 0 && len(trip.Data) == 1 && len(starts.Shape) == 1 && len(ends.Shape) == 1 && len(ids.Shape) == 1 && len(ids.Data) > 0 && len(table.Shape) == 2, "invalid Loop inputs")
+	require(len(trip.Shape) == 0 && len(trip.Data) == 1 && len(starts.Shape) == 1 && len(ends.Shape) == 1 && len(ids.Shape) == 1 && (len(ids.Data) > 0 || allowEmpty) && len(table.Shape) == 2, "invalid Loop inputs")
 	count := trip.Data[0]
 	rows, width := int64(table.Shape[0]), table.Shape[1]
 	matches := func(d int, n int64) bool {
