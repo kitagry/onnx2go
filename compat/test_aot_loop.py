@@ -133,24 +133,25 @@ func TestOwnership(t *testing.T) {
     if err!=nil { t.Fatal(err) }
     if _,err=p.Run(&cancel{ctx,4},x);err!=context.Canceled {t.Fatal(err)}
     for _,tc:=range []struct{name string; ids,width,stop int}{
-        {"many IDs",16,1,10},
-        {"wide sum",1,16385,8},
-        {"wide division",1,16385,12},
+        {"interval check",1,1,3},
+        {"ID check",4097,1,5},
+        {"before allocation",1,1,5},
+        {"many IDs",16,1,16},
+        {"wide sum",1,16385,11},
+        {"wide division",1,16385,15},
     }{
         t.Run(tc.name,func(t *testing.T){
             one:=model.Input{Trip:model.IntTensor{Data:[]int64{1}},Starts:vec(0),Ends:vec(int64(tc.ids)),
                 Ids:vec(make([]int64,tc.ids)...),Table:model.Tensor{Shape:[]int{1,tc.width},Data:make([]float32,tc.width)}}
             for j:=range one.Table.Data { one.Table.Data[j]=float32(j+1) }
             want:=slices.Clone(one.Table.Data)
-            if tc.name=="wide sum" {
-                one.Ids=vec(0,1)
-                one.Ends=vec(2)
-            }
             got,err:=p.Run(&cancel{ctx,tc.stop},one)
             if err!=context.Canceled||got.Out.Data!=nil||got.Out.Shape!=nil {t.Errorf("cancel: %v",err)}
             if !slices.Equal(one.Table.Data,want)||y.Out.Data[2]!=5 {t.Fatal("modified data")}
-            one.Ends=vec(int64(tc.ids))
-            again,err:=p.Run(ctx,one)
+            counter:=&cancel{ctx,100000}
+            again,err:=p.Run(counter,one)
+            checks:=6+(tc.ids+4095)/4096+(tc.ids+1)*((tc.width+4095)/4096)
+            if 100000-counter.left!=checks {t.Errorf("context checks: %d, want %d",100000-counter.left,checks)}
             if err!=nil||!slices.Equal(again.Out.Data,want){t.Fatal("retry",err)}
         })
     }
@@ -253,3 +254,39 @@ func TestRetry(t *testing.T) {
 }
 ''')
         subprocess.run(["go", "test", "."], cwd=root, check=True)
+
+    def test_shared_outputs(self):
+        for shared in ("batch", "columns", "neither"):
+            with self.subTest(shared=shared):
+                g = graph()
+                g.output[0].CopyFrom(h.make_tensor_value_info("out", 1, ["batch", "columns"]))
+                g.input.extend([h.make_tensor_value_info("count", 7, []),
+                                h.make_tensor_value_info("other", 1, ["r", "w"])])
+                g.node.append(g.node[-1])
+                loop = g.node[-1]
+                loop.input[0] = "count"
+                loop.output[0] = "second"
+                body = loop.attribute[0].g
+                body.node[7].input[0] = "other"
+                body.output[1].CopyFrom(h.make_tensor_value_info("row_mean", 1, ["w"]))
+                shape = ["batch" if shared == "batch" else "b", "columns" if shared == "columns" else "c"]
+                g.output.append(h.make_tensor_value_info("second", 1, shape))
+                root = self.build(g)
+                args = [np.array(v, np.int64) for v in (1, [0, 1], [1, 2], [0, 2])]
+                args.append(np.ones((1, 2)))
+                if shared != "neither":
+                    error = self.run_model(root, *args, np.array(2), np.ones((1, 3)), reject=True)
+                    self.assertIn("Loop scan shape mismatch", error)
+                self.run_model(root, *args, np.array(1), np.ones((1, 2)))
+                if shared == "neither":
+                    self.run_model(root, *args, np.array(2), np.ones((3, 3)))
+
+    def test_preflight(self):
+        root = self.build(graph())
+        args = [np.array(v, np.int64) for v in (2, [0, 2], [1, 1], [2, 0])]
+        self.assertIn("invalid Loop interval", self.run_model(root, *args, np.ones((2, 1)), reject=True))
+        for bad in (-2**63, 2**63-1, -3, 2):
+            args = [np.array(v, np.int64) for v in (1, [0, -1], [1, 4], [-2, bad])]
+            self.run_model(root, *args, np.ones((2, 1)))
+            args[1:3] = [np.array([1]), np.array([2])]
+            self.assertIn("Loop index out of range", self.run_model(root, *args, np.ones((2, 1)), reject=True))

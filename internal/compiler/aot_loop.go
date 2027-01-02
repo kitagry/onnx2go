@@ -160,5 +160,10 @@ func (a *aotGenerator) emitRowLoop(i int, n *Node, p rowLoop) {
 	name := fmt.Sprintf("v%d", i)
 	fmt.Fprintf(&a.code, "%s,err:=loopRows(ctx,%s,%s,%s,%s,%s,%d,%#v,dims);if err!=nil{return Output{},err}\n", name, trip.expr, starts.expr, ends.expr, ids.expr, table.expr, width, scan)
 	fmt.Fprintf(&a.code, "if err:=validate(%s,[]int{%s.Shape[0],%d},dims);err!=nil{return Output{},err}\n", name, name, width)
+	for j, d := range scan {
+		if d < 0 {
+			fmt.Fprintf(&a.code, "dims[%d]=%s.Shape[%d]\n", d, name, j)
+		}
+	}
 	a.define(n.Out[0], aotValue{name, 1, []int{0, width}})
 }
