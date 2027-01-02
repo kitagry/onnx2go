@@ -125,3 +125,22 @@ class TestGather(unittest.TestCase):
                     x = np.arange(6, dtype=np.float32).reshape(2, 3)
                     self.compare(root, [x, np.ones(dims, dtype=np.int64)],
                                  "expected last axis" if len(dims) > 1 else None)
+
+    def test_shape_sum_axes(self):
+        nodes = [h.make_node("Cast", ["a"], ["u"], to=1),
+                 h.make_node("Cast", ["b"], ["v"], to=1),
+                 h.make_node("Shape", ["u"], ["left"]),
+                 h.make_node("Shape", ["v"], ["right"]),
+                 h.make_node("Add", ["left", "right"], ["axes"]),
+                 h.make_node("ReduceMean", ["x", "axes"], ["y"])]
+        inputs = [value("x", [2, 3, 4]), value("a", ["n"], 7), value("b", ["m"], 7)]
+        root = self.generate(inputs, value("y", [2, 3, 1]), nodes)
+        x = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
+        one = np.ones(1, dtype=np.int64)
+        self.compare(root, [x, one, one])
+        self.compare(root, [x, one, np.ones(2, dtype=np.int64)], "axis out of range")
+
+    def test_arity(self):
+        for inputs in ([], ["x"]):
+            node = h.make_node("Gather", inputs, ["y"], axis=1)
+            self.generate([value("x", [2, 3])], value("y", [2]), [node], reject="invalid Gather arity")
