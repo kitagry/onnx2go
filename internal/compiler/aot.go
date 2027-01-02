@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"go/format"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -14,7 +15,13 @@ import (
 //go:embed _aot/*.go
 var aotFiles embed.FS
 
-func GenerateAOT(raw []byte, dir string, override *string) (err error) {
+type aotOptions struct{ disableFusion bool }
+
+func GenerateAOT(raw []byte, dir string, override *string) error {
+	return generateAOT(raw, dir, override, aotOptions{})
+}
+
+func generateAOT(raw []byte, dir string, override *string, opts aotOptions) (err error) {
 	pkg, err := packageName(dir, override)
 	if err != nil {
 		return err
@@ -39,7 +46,7 @@ func GenerateAOT(raw []byte, dir string, override *string) (err error) {
 	g := m.Graph
 	check(g != nil && len(g.Sparse) == 0 && len(m.Functions) == 0 && len(g.Outputs) > 0, "expected a dense graph with outputs")
 	a := aotGenerator{opset: aotOpset(m), values: map[string]aotValue{}, symbols: map[string]int{}, sources: map[string]bool{"base": true}}
-	a.generate(g)
+	a.generate(g, m.Sets[0].Version, opts)
 	files := map[string][]byte{"weights.bin": a.data}
 	if root == "" {
 		files["go.mod"] = []byte("module model\n\ngo 1.27.0\n")
@@ -223,7 +230,7 @@ func (a *aotGenerator) weights(g *Graph) {
 	}
 	fmt.Fprintf(c, "return p}\nconst floatCount=%d\n", floatCount)
 }
-func (a *aotGenerator) generate(g *Graph) {
+func (a *aotGenerator) generate(g *Graph, version int64, opts aotOptions) {
 	inputs := a.fields("Input", g.Inputs)
 	outputs := a.fields("Output", g.Outputs)
 	a.weights(g)
@@ -241,9 +248,31 @@ func (a *aotGenerator) generate(g *Graph) {
 		fmt.Fprintf(c, "if err:=validate(%s,%#v,dims);err!=nil{return Output{},err}\n", x.expr, x.shape)
 	}
 	a.normalized = erfInputs(g)
+	prefix := c.String()
+	values, sources := maps.Clone(a.values), maps.Clone(a.sources)
+	a.emit(g, outputs, nil)
+	if opts.disableFusion {
+		return
+	}
+	final, fused := fuseLayerNorm(g, version)
+	if len(fused) == 0 {
+		return
+	}
+	a.values, a.sources = values, sources
+	c.Reset()
+	c.WriteString(prefix)
+	a.emit(final, outputs, fused)
+}
+
+func (a *aotGenerator) emit(g *Graph, outputs []string, fused map[*Node]bool) {
+	c := &a.code
 	releases := bufferReleases(g)
 	for i, n := range g.Nodes {
-		a.node(i, n)
+		if fused[n] {
+			a.emitLayerNorm(i, n)
+		} else {
+			a.node(i, n)
+		}
 		for _, name := range releases[i] {
 			v := a.lookup(name)
 			if v.kind != 1 {
@@ -271,10 +300,12 @@ func (a *aotGenerator) generate(g *Graph) {
 		fmt.Fprintf(c, "if err:=validate(%s,%#v,dims);err!=nil{return Output{},err}\nout.%s=output(%s)\n", x.expr, shape, outputs[i], x.expr)
 		needed[v.Name] = true
 	}
-	for i, n := range slices.Backward(g.Nodes) {
-		check(slices.ContainsFunc(n.Out, func(k string) bool { return needed[k] }), "unreachable node %d", i)
-		for _, k := range n.In {
-			needed[k] = true
+	if len(fused) == 0 {
+		for i, n := range slices.Backward(g.Nodes) {
+			check(slices.ContainsFunc(n.Out, func(k string) bool { return needed[k] }), "unreachable node %d", i)
+			for _, k := range n.In {
+				needed[k] = true
+			}
 		}
 	}
 	c.WriteString("return out,nil}\n")
