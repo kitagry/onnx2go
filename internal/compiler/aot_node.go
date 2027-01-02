@@ -13,7 +13,7 @@ func (a *aotGenerator) node(i int, n *Node, shapeOutputs map[string]bool) {
 			n.Out = n.Out[:len(n.Out)-1]
 		}
 	}
-	check(n.Domain == "" && len(n.Out) > 0 && (len(n.Out) == 1 || n.Op == "Split"), "unsupported node %d %s", i, n.Op)
+	check(len(n.Out) > 0 && (len(n.Out) == 1 || n.Op == "Split"), "unsupported node %d %s", i, n.Op)
 	attrs := map[string]*Attribute{}
 	for _, v := range n.Attr {
 		check(attrs[v.Name] == nil, "duplicate attribute")
@@ -197,7 +197,7 @@ func (a *aotGenerator) node(i int, n *Node, shapeOutputs map[string]bool) {
 		k = kind(1)
 		types(9, k, k)
 		a.sources["broadcast"] = true
-	case "Relu", "Erf", "Cos", "Sin", "Neg", "Sqrt":
+	case "FastGelu", "Relu", "Erf", "Cos", "Sin", "Neg", "Sqrt":
 		types(1)
 		shape = inputs[0].shape
 	case "Abs":
