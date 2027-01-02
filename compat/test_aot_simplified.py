@@ -101,3 +101,26 @@ class TestSimplified(unittest.TestCase):
                     if large == 2.0 ** 63:
                         x[:, :8] = large
                     self.compare(root, x, np.ones(width, dtype=np.float32))
+
+    def test_reduction_order(self):
+        root = self.generate(["b", "n"], ["n"])
+        for width in (256, 65536):
+            with self.subTest(width=width):
+                if width == 256:
+                    x = np.zeros((2, width), dtype=np.float32)
+                    x[:, ::16] = 2.0 ** 51
+                    x[:, 0] = np.nextafter(np.float32(2.0 ** 64), np.float32(0))
+                else:
+                    x = np.ones((2, width), dtype=np.float32)
+                    x[:, 0] = 4096
+                x[1] = x[1, ::-1].copy()
+                self.compare(root, x, np.ones(width, dtype=np.float32))
+
+    def test_reduction_tails(self):
+        root = self.generate(["b", "n"], ["n"])
+        rng = np.random.default_rng(45)
+        for n in (7, 8, 9, 15, 16, 17, 19, 20, 23, 24, 31, 32, 33):
+            with self.subTest(width=n):
+                x = rng.normal(size=(n, n)).astype(np.float32)
+                np.fill_diagonal(x, 4096)
+                self.compare(root, x, rng.normal(size=n).astype(np.float32))
