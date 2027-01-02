@@ -7,6 +7,9 @@ func softmax(x Tensor, dim int64, pool ...*workspace) Tensor {
 	require(len(x.Shape) > 0, "Softmax rank")
 	n := x.Shape[len(x.Shape)-1]
 	y := allocate[float32](x.Shape, pool...)
+	if n >= 16 && n < 32 && shortSoftmax(x.Data, y.Data, n) {
+		return y
+	}
 	for i := 0; i < len(x.Data); i += n {
 		row := x.Data[i:][:n]
 		peak := slices.Max(row)
@@ -18,10 +21,7 @@ func softmax(x Tensor, dim int64, pool ...*workspace) Tensor {
 			a[j%16] += e
 			y.Data[i+j] = e
 		}
-		for j := range 8 {
-			a[j] += a[j+8]
-		}
-		total := ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7]))
+		total := softmaxSum(&a)
 		if n > 256 {
 			var sum float64
 			for _, v := range y.Data[i:][:n] {
@@ -34,4 +34,11 @@ func softmax(x Tensor, dim int64, pool ...*workspace) Tensor {
 		}
 	}
 	return y
+}
+
+func softmaxSum(a *[16]float32) float32 {
+	for j := range 8 {
+		a[j] += a[j+8]
+	}
+	return ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7]))
 }
