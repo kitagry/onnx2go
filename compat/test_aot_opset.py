@@ -282,3 +282,34 @@ func main(){
                  h.make_node("ReduceMean", ["u", "a"], ["y"])]
         graph = h.make_graph(nodes, "dynamic", [x, a], [y])
         self.generate([h.make_opsetid("", 18)], True, graph, run)
+
+    def test_chained_reductions(self):
+        x = h.make_tensor_value_info("x", 1, [2, 3])
+        for version in (11, 14, 18):
+            cases = [(-1, 1, 0, 0, None), (-1, 1, 0, 1, [2, 1]),
+                     (-1, 0, 0, 1, None), (-1, 0, 0, 0, [1]),
+                     (None, 0, 0, -1, None), (None, 1, 0, 1, [1, 1])]
+            if version == 18:
+                cases.extend([(None, 0, 1, 0, None), (None, 0, 1, 1, [2, 1]),
+                              ("dynamic", 0, 0, 1, None), ("dynamic", 0, 0, 0, [1])])
+            for axis, keep, noop, second, result in cases:
+                with self.subTest(version=version, first=axis, keep=keep, noop=noop, second=second):
+                    nodes, weights, inputs = [], [], [x]
+                    for src, dst, d, k in [("x", "u", axis, keep), ("u", "y", second, 1)]:
+                        args, attrs = [src], {"keepdims": k}
+                        if d is not None:
+                            if version == 18:
+                                name = src + "_axis"
+                                args.append(name)
+                                if d == "dynamic":
+                                    inputs.append(h.make_tensor_value_info(name, 7, [1]))
+                                else:
+                                    weights.append(h.make_tensor(name, 7, [1], [d]))
+                            else:
+                                attrs["axes"] = [d]
+                        elif noop:
+                            attrs["noop_with_empty_axes"] = 1
+                        nodes.append(h.make_node("ReduceMean", args, [dst], **attrs))
+                    y = h.make_tensor_value_info("y", 1, result if result is not None else [1])
+                    graph = h.make_graph(nodes, "chain", inputs, [y], weights)
+                    self.generate([h.make_opsetid("", version)], result is not None, graph)

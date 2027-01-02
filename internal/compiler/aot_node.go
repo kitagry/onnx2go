@@ -212,6 +212,7 @@ func (a *aotGenerator) node(i int, n *Node) {
 		a.sources["binary"] = true
 		a.sources["broadcast"] = true
 	case "ReduceMean":
+		hasAxis := len(inputs) == 2 || attrs["axes"] != nil
 		checkAxis := func(axis int64) {
 			shape := inputs[0].shape
 			check(axis >= -1 && (shape == nil || len(shape) > 0 && (axis == -1 || axis == int64(len(shape)-1))), "expected last axis for ReduceMean at node %d", i)
@@ -245,6 +246,25 @@ func (a *aotGenerator) node(i int, n *Node) {
 		}
 		keep := integer("keepdims", 1)
 		check(kind(0) == 1 && (keep == 0 || keep == 1) && (noop == 0 || noop == 1), "unsupported ReduceMean type or attributes")
+		shape = slices.Clone(inputs[0].shape)
+		switch {
+		case hasAxis:
+			if shape != nil {
+				check(len(shape) > 0, "cannot reduce a scalar along an axis at node %d", i)
+				if keep == 1 {
+					shape[len(shape)-1] = 1
+				} else {
+					shape = shape[:len(shape)-1]
+				}
+			}
+		case noop == 1:
+		case keep == 0:
+			shape = []int{}
+		default:
+			for j := range shape {
+				shape[j] = 1
+			}
+		}
 		args = append(args, fmt.Sprint(keep == 1), fmt.Sprint(noop == 1))
 		a.sources["axis"] = true
 	case "LayerNormalization":
