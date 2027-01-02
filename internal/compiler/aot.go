@@ -15,7 +15,7 @@ import (
 //go:embed _aot/*.go
 var aotFiles embed.FS
 
-type aotOptions struct{ disableFusion bool }
+type aotOptions struct{ disableFusion, disableElementwise bool }
 
 func GenerateAOT(raw []byte, dir string, override *string) error {
 	return generateAOT(raw, dir, override, aotOptions{})
@@ -91,6 +91,9 @@ func generateAOT(raw []byte, dir string, override *string, opts aotOptions) (err
 	if err != nil {
 		return err
 	}
+	if err := a.elementFiles(files, pkg); err != nil {
+		return err
+	}
 	return publish(dir, files)
 }
 
@@ -101,6 +104,7 @@ type aotValue struct {
 }
 type aotGenerator struct {
 	loops      map[*Node]rowLoop
+	kernels    []elementKernel
 	opset      int64
 	normalized map[string]bool
 	packed     map[string]bool
@@ -281,21 +285,26 @@ func (a *aotGenerator) generate(g *Graph, opts aotOptions) {
 	a.normalized = erfInputs(g)
 	prefix := c.String()
 	values, sources := maps.Clone(a.values), maps.Clone(a.sources)
-	a.emit(g, outputs, nil)
-	if opts.disableFusion {
-		return
+	a.emit(g, outputs, nil, nil)
+	final := g
+	var fused map[*Node]bool
+	if !opts.disableFusion {
+		final, fused = fuseLayerNorm(g, a.opset)
 	}
-	final, fused := fuseLayerNorm(g, a.opset)
-	if len(fused) == 0 {
+	var plans map[int]elementPlan
+	if !opts.disableElementwise {
+		plans = a.planElements(final, fused)
+	}
+	if len(fused) == 0 && len(plans) == 0 {
 		return
 	}
 	a.values, a.sources = values, sources
 	c.Reset()
 	c.WriteString(prefix)
-	a.emit(final, outputs, fused)
+	a.emit(final, outputs, fused, plans)
 }
 
-func (a *aotGenerator) emit(g *Graph, outputs []string, fused map[*Node]bool) {
+func (a *aotGenerator) emit(g *Graph, outputs []string, fused map[*Node]bool, plans map[int]elementPlan) {
 	c := &a.code
 	releases := bufferReleases(g)
 	shapeOutputs := map[string]bool{}
@@ -311,7 +320,13 @@ func (a *aotGenerator) emit(g *Graph, outputs []string, fused map[*Node]bool) {
 			a.sources["loopIDs"] = true
 		}
 	}
-	for i, n := range g.Nodes {
+	for i := 0; i < len(g.Nodes); i++ {
+		n := g.Nodes[i]
+		if plan, ok := plans[i]; ok {
+			a.emitElements(plan, g.Nodes, releases, shapeOutputs)
+			i = plan.end
+			continue
+		}
 		if fused[n] {
 			a.emitLayerNorm(i, n)
 		} else if loop, ok := a.loops[n]; ok {
@@ -322,17 +337,7 @@ func (a *aotGenerator) emit(g *Graph, outputs []string, fused map[*Node]bool) {
 				shapeOutputs[n.Out[0]] = true
 			}
 		}
-		for _, name := range releases[i] {
-			v := a.lookup(name)
-			if v.kind != 1 {
-				continue
-			}
-			if !a.sources["release"] {
-				c.WriteString("var ws workspace\n")
-				a.sources["release"] = true
-			}
-			fmt.Fprintf(c, "ws.release(%s)\n", v.expr)
-		}
+		a.release(releases[i])
 	}
 	c.WriteString("if err:=ctx.Err();err!=nil{return Output{},err}\nvar out Output\n")
 	needed := map[string]bool{}
