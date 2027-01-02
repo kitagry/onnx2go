@@ -3,7 +3,7 @@ package compiler
 func aotOpset(m *Model) int64 {
 	check(len(m.Sets) == 1 && m.Sets[0].Domain == "", "expected a single default opset")
 	version := m.Sets[0].Version
-	check(version == 11 || version == 14 || version == 18, "unsupported default opset %d", version)
+	check(version == 11 || version == 14 || version == 17 || version == 18, "unsupported default opset %d", version)
 	for i, n := range m.Graph.Nodes {
 		switch n.Op {
 		case "LayerNormalization":
