@@ -38,8 +38,7 @@ func GenerateAOT(raw []byte, dir string, override *string) (err error) {
 	}()
 	g := m.Graph
 	check(g != nil && len(g.Sparse) == 0 && len(m.Functions) == 0 && len(g.Outputs) > 0, "expected a dense graph with outputs")
-	check(len(m.Sets) == 1 && m.Sets[0].Domain == "" && m.Sets[0].Version == 18, "expected default opset 18")
-	a := aotGenerator{values: map[string]aotValue{}, symbols: map[string]int{}, sources: map[string]bool{"base": true}}
+	a := aotGenerator{opset: aotOpset(m), values: map[string]aotValue{}, symbols: map[string]int{}, sources: map[string]bool{"base": true}}
 	a.generate(g)
 	files := map[string][]byte{"weights.bin": a.data}
 	if root == "" {
@@ -90,6 +89,7 @@ type aotValue struct {
 	shape []int
 }
 type aotGenerator struct {
+	opset      int64
 	normalized map[string]bool
 	packed     map[string]bool
 	values     map[string]aotValue
