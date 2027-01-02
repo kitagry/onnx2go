@@ -3,6 +3,9 @@ package model
 import "math"
 
 func matMul(a, b Tensor, pool ...*workspace) Tensor {
+	if y, ok := tiledMatMul(a, b, pool...); ok {
+		return y
+	}
 	ar, br := len(a.Shape), len(b.Shape)
 	require(ar >= 2 && br >= 2, "MatMul rank")
 	m, k, n := a.Shape[ar-2], a.Shape[ar-1], b.Shape[br-1]
