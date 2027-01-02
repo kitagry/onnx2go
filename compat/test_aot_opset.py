@@ -44,7 +44,7 @@ class TestAOTOpSet(unittest.TestCase):
                 run(root, model)
 
     def test_matmul(self):
-        for version in (11, 14, 18):
+        for version in (11, 14, 17, 18):
             with self.subTest(version=version):
                 self.generate([h.make_opsetid("", version)], True)
 
@@ -57,7 +57,7 @@ class TestAOTOpSet(unittest.TestCase):
                 self.generate(imports, False)
 
     def test_encoder_ops(self):
-        for version in (11, 14, 18):
+        for version in (11, 14, 17, 18):
             with self.subTest(version=version):
                 x = h.make_tensor_value_info("x", 1, ["n", 3])
                 y = h.make_tensor_value_info("y", 1, ["n", 3])
@@ -116,6 +116,12 @@ func main(){
             (14, "Unsqueeze", ["x"], {"axes": [0]}),
             (14, "ReduceMean", ["x", "a"], {}),
             (14, "ReduceMean", ["x"], {"noop_with_empty_axes": 1}),
+            (17, "ReduceMean", ["x", "a"], {}),
+            (17, "ReduceMean", ["x"], {"noop_with_empty_axes": 1}),
+            (17, "LayerNormalization", ["x", "x"], {"axis": 1}),
+            (17, "LayerNormalization", ["x", "x"], {"stash_type": 10}),
+            (17, "Split", ["x"], {"num_outputs": 1}),
+            (17, "Split", ["x"], {}),
             (18, "ReduceMean", ["x"], {"axes": [-1]}),
             (18, "ReduceMean", ["x"], {"keepdims": 2}),
             (18, "Pow", ["x", "a"], {}),
@@ -125,10 +131,23 @@ func main(){
                                      "invalid", [x], [y], [axes] if "a" in inputs else [])
                 self.generate([h.make_opsetid("", version)], False, graph)
 
+    def test_split_normalization(self):
+        x = h.make_tensor_value_info("x", 1, ["n", 3])
+        y = h.make_tensor_value_info("y", 1, ["n", 3])
+        weights = [h.make_tensor("sizes", 7, [2], [1, 2]),
+                   h.make_tensor("scale", 1, [3], [1, 2, 3])]
+        nodes = [h.make_node("Split", ["x", "sizes"], ["a", "b"], axis=-1),
+                 h.make_node("Concat", ["b", "a"], ["u"], axis=1),
+                 h.make_node("LayerNormalization", ["u", "scale"], ["y"])]
+        graph = h.make_graph(nodes, "split_norm", [x], [y], weights)
+        for version in (17, 18):
+            with self.subTest(version=version):
+                self.generate([h.make_opsetid("", version)], True, graph, self.compare)
+
     def test_axes(self):
         x = h.make_tensor_value_info("x", 1, ["n", 3])
         y = h.make_tensor_value_info("y", 1, ["n", 3])
-        for version in (11, 14, 18):
+        for version in (11, 14, 17, 18):
             with self.subTest(version=version):
                 inputs = ["x", ""] if version == 18 else ["x"]
                 nodes = [h.make_node("ReduceMean", inputs, ["avg"]),
@@ -240,7 +259,7 @@ func main(){
     def test_static_reductions(self):
         x = h.make_tensor_value_info("x", 1, [2, 3])
         y = h.make_tensor_value_info("y", 1, [2, 1])
-        for version, source in [(11, "attr"), (14, "attr"), (18, "init"), (18, "node")]:
+        for version, source in [(11, "attr"), (14, "attr"), (17, "attr"), (18, "init"), (18, "node")]:
             for axes in ([1], [-1], [0], [-2], [2], [-3], [0, 1]):
                 with self.subTest(version=version, source=source, axes=axes):
                     nodes, weights, inputs, attrs = [], [], ["x"], {}
@@ -285,7 +304,7 @@ func main(){
 
     def test_chained_reductions(self):
         x = h.make_tensor_value_info("x", 1, [2, 3])
-        for version in (11, 14, 18):
+        for version in (11, 14, 17, 18):
             cases = [(-1, 1, 0, 0, None), (-1, 1, 0, 1, [2, 1]),
                      (-1, 0, 0, 1, None), (-1, 0, 0, 0, [1]),
                      (None, 0, 0, -1, None), (None, 1, 0, 1, [1, 1])]
