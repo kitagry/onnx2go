@@ -8,7 +8,7 @@ import (
 
 type rowLoop struct {
 	trip, cond, starts, ends, ids, axis, table string
-	row                                        *Value
+	row, output                                *Value
 }
 
 // Captures are uses for graph analyses, not additional ONNX Loop arguments.
@@ -25,6 +25,10 @@ func rowLoops(g *Graph) (*Graph, map[*Node]rowLoop) {
 	graph := *g
 	graph.Nodes = slices.Clone(g.Nodes)
 	loops := map[*Node]rowLoop{}
+	outputs := map[string]*Value{}
+	for _, v := range g.Outputs {
+		outputs[v.Name] = v
+	}
 	outer := map[string]bool{}
 	for _, v := range g.Inputs {
 		outer[v.Name] = true
@@ -41,6 +45,7 @@ func rowLoops(g *Graph) (*Graph, map[*Node]rowLoop) {
 			}
 		case "Loop":
 			p := matchRowLoop(n, outer, constants)
+			p.output = outputs[n.Out[0]]
 			graph.Nodes[i] = p.analysis(n)
 			loops[graph.Nodes[i]] = p
 		case "LayerNormalization":
@@ -146,9 +151,14 @@ func (a *aotGenerator) emitRowLoop(i int, n *Node, p rowLoop) {
 	if table.shape != nil && table.shape[1] > 0 && width > 0 {
 		check(table.shape[1] == width, "Loop scan width mismatch")
 	}
+	var scan []int
+	if p.output != nil {
+		scan = a.shape(p.output)
+		check(len(scan) == 2, "invalid Loop scan rank")
+	}
 	a.sources["loopRows"] = true
 	name := fmt.Sprintf("v%d", i)
-	fmt.Fprintf(&a.code, "%s,err:=loopRows(ctx,%s,%s,%s,%s,%s);if err!=nil{return Output{},err}\n", name, trip.expr, starts.expr, ends.expr, ids.expr, table.expr)
+	fmt.Fprintf(&a.code, "%s,err:=loopRows(ctx,%s,%s,%s,%s,%s,%d,%#v,dims);if err!=nil{return Output{},err}\n", name, trip.expr, starts.expr, ends.expr, ids.expr, table.expr, width, scan)
 	fmt.Fprintf(&a.code, "if err:=validate(%s,[]int{%s.Shape[0],%d},dims);err!=nil{return Output{},err}\n", name, name, width)
 	a.define(n.Out[0], aotValue{name, 1, []int{0, width}})
 }

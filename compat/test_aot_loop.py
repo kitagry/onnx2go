@@ -180,3 +180,76 @@ func TestOwnership(t *testing.T) {
         actual, = self.run_model(root, *args)
         expected, = session.run(None, {v.name: a for v, a in zip(session.get_inputs(), args, strict=True)})
         np.testing.assert_allclose(actual, expected, atol=1e-5, rtol=1e-4, equal_nan=False)
+
+    def test_scan_width(self):
+        for dim in (2, "rows", "fresh"):
+            with self.subTest(dim=dim):
+                g = graph()
+                body = g.node[-1].attribute[0].g
+                body.output[1].CopyFrom(h.make_tensor_value_info("row_mean", 1, [dim]))
+                root = self.build(g)
+                args = [np.array(v, np.int64) for v in (1, [0], [1], [2])]
+                if dim != "fresh":
+                    err = self.run_model(root, *args, np.ones((2, 3)), reject=True)
+                    self.assertIn("Loop scan width mismatch", err)
+                args[-1] = np.array([0])
+                table = np.ones((2, 3 if dim == "fresh" else 2))
+                out, = self.run_model(root, *args, table)
+                np.testing.assert_array_equal(out, table[:1])
+
+    def test_bind_width(self):
+        g = graph()
+        g.node[-1].attribute[0].g.output[1].CopyFrom(h.make_tensor_value_info("row_mean", 1, ["fresh"]))
+        g.node.append(h.make_node("Neg", ["table"], ["other"]))
+        g.output.append(h.make_tensor_value_info("other", 1, ["fresh", "width"]))
+        root = self.build(g)
+        args = [np.array(v, np.int64) for v in (1, [0], [1], [0])]
+        self.run_model(root, *args, np.ones((2, 3)), reject=True)
+        self.run_model(root, *args, np.ones((3, 3)))
+
+    def test_output_dimensions(self):
+        for row, shape in [("fresh", [2, "w"]), ("fresh", ["b", 2]), ("fresh", ["rows", "w"]),
+                           ("fresh", ["b", "rows"]), ("fresh", ["m", "m"]), ("m", ["m", "w"])]:
+            with self.subTest(row=row, shape=shape):
+                g = graph()
+                g.node[-1].attribute[0].g.output[1].CopyFrom(h.make_tensor_value_info("row_mean", 1, [row]))
+                g.output[0].CopyFrom(h.make_tensor_value_info("out", 1, shape))
+                root = self.build(g)
+                args = [np.array(v, np.int64) for v in (1, [0], [1], [2])]
+                err = self.run_model(root, *args, np.ones((2, 3)), reject=True)
+                self.assertIn("Loop scan shape mismatch", err)
+                args = [np.array(v, np.int64) for v in (2, [0, 0], [1, 1], [0])]
+                self.run_model(root, *args, np.ones((2, 2)))
+
+    def test_private_scan(self):
+        g = graph()
+        g.node.append(h.make_node("Neg", ["out"], ["y"]))
+        g.output[0].name = "y"
+        root = self.build(g)
+        args = [np.array(v, np.int64) for v in (1, [0], [1], [0])]
+        y, = self.run_model(root, *args, np.ones((2, 3)))
+        np.testing.assert_array_equal(y, -np.ones((1, 3)))
+
+    def test_retry_width(self):
+        g = graph()
+        g.node[-1].attribute[0].g.output[1].CopyFrom(h.make_tensor_value_info("row_mean", 1, ["rows"]))
+        root = self.build(g)
+        (root / "retry_test.go").write_text(r'''
+package main
+import (
+    "context"
+    "testing"
+    "example.org/probe/model"
+)
+func TestRetry(t *testing.T) {
+    p,err:=model.Load("model/weights.bin")
+    if err!=nil {t.Fatal(err)}
+    vec:=func(n int64) model.IntTensor {return model.IntTensor{Shape:[]int{1},Data:[]int64{n}}}
+    x:=model.Input{Trip:model.IntTensor{Data:[]int64{1}},Starts:vec(0),Ends:vec(1),Ids:vec(0),
+        Table:model.Tensor{Shape:[]int{1,2},Data:[]float32{2,3}}}
+    if y,err:=p.Run(context.Background(),x);err==nil||y.Out.Data!=nil {t.Fatal("width")}
+    x.Table=model.Tensor{Shape:[]int{2,2},Data:[]float32{2,3,4,5}}
+    if y,err:=p.Run(context.Background(),x);err!=nil||y.Out.Data[1]!=3 {t.Fatal("retry",err)}
+}
+''')
+        subprocess.run(["go", "test", "."], cwd=root, check=True)
