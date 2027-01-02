@@ -217,6 +217,21 @@ func (a *aotGenerator) node(i int, n *Node, shapeOutputs map[string]bool) {
 		check(typ != "", "unsupported Cast type")
 		fn += "[" + typ + "]"
 		k = int32(target)
+	case "NonZero":
+		types(9)
+		check(a.opset == 14 && (inputs[0].shape == nil || len(inputs[0].shape) == 2), "expected NonZero matrix in opset 14")
+		k = 7
+		shape = []int{2, -len(a.symbols) - i - 1}
+	case "GatherND":
+		types(7, 7)
+		check(!shapeOutputs[n.In[0]] && !shapeOutputs[n.In[1]], "GatherND rank")
+		check(a.opset == 14 && integer("batch_dims", 0) == 0, "unsupported GatherND opset or attributes")
+		x, ids := inputs[0].shape, inputs[1].shape
+		check(x == nil || len(x) == 2, "expected GatherND matrix")
+		if ids != nil {
+			check(len(ids) == 2 && (ids[1] <= 0 || ids[1] == 2), "expected GatherND index pairs")
+			shape = []int{ids[0]}
+		}
 	case "Gather":
 		types(k, 7)
 		axis := integer("axis", 0)
