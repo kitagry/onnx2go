@@ -368,3 +368,35 @@ func TestOverflow(t *testing.T){
  }
 }
 `
+
+func TestElementwiseFinite(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "net")
+	elementCode(t, elementModel(node("Mul", "y", "x", "c")), dir, aotOptions{})
+	if err := os.WriteFile(filepath.Join(dir, "finite_test.go"), []byte(finiteCheck), 0600); err != nil {
+		t.Fatal(err)
+	}
+	testElements(t, dir)
+}
+
+const finiteCheck = `package net
+import (
+"math"
+"testing"
+)
+func TestFinite(t *testing.T){
+ if err:=finite(tensor[int64]{[]int{1},[]int64{math.MaxInt64}});err!=nil{t.Fatal(err)}
+ for n:=range 50{
+ x:=Tensor{[]int{n},make([]float32,n)}
+ good:=[]float32{math.MaxFloat32,-math.MaxFloat32,math.SmallestNonzeroFloat32,math.Float32frombits(1<<31)}
+ for i:=range x.Data{x.Data[i]=good[i%len(good)]}
+ if err:=finite(x);err!=nil{t.Fatal(n,err)}
+ for i,old:=range x.Data{
+ for _,bits:=range []uint32{0x7f800000,0xff800000,0x7f800001,0xff800001,0x7fc00000,0xffffffff}{
+ x.Data[i]=math.Float32frombits(bits)
+ if finite(x)==nil{t.Fatalf("accepted %x at %d of %d",bits,i,n)}
+ }
+ x.Data[i]=old
+ }
+ }
+}
+`
