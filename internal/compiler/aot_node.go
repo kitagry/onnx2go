@@ -326,6 +326,18 @@ func (a *aotGenerator) node(i int, n *Node, shapeOutputs map[string]bool) {
 		shape = broadcastShape(inputs[0].shape, inputs[1].shape)
 		a.sources["binary"] = true
 		a.sources["broadcast"] = true
+	case "CumSum":
+		types(7, 7)
+		check(a.opset == 14 && integer("exclusive", 0) == 0 && integer("reverse", 0) == 0, "unsupported CumSum opset or attributes")
+		shape = inputs[0].shape
+		check((shape == nil || len(shape) == 1) && len(inputs[1].shape) == 0, "expected CumSum vector and scalar axis")
+		for t, v := range a.constants {
+			if v.expr == inputs[1].expr {
+				axis := t.integer(0)
+				check(axis == 0 || axis == -1, "invalid CumSum axis")
+				break
+			}
+		}
 	case "ReduceSum":
 		check(a.opset >= 13, "unsupported ReduceSum opset")
 		types(7, 7)
