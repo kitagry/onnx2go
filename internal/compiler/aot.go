@@ -271,11 +271,15 @@ func (a *aotGenerator) emit(g *Graph, outputs []string, fused map[*Node]bool) {
 	c := &a.code
 	releases := bufferReleases(g)
 	shapeOutputs := map[string]bool{}
+	var prefix map[*Node]string
+	if a.opset == 14 {
+		prefix = prefixCalls(g)
+	}
 	for i, n := range g.Nodes {
 		if fused[n] {
 			a.emitLayerNorm(i, n)
 		} else {
-			a.node(i, n, shapeOutputs)
+			a.node(i, n, shapeOutputs, prefix[n])
 			if n.Op == "Shape" {
 				shapeOutputs[n.Out[0]] = true
 			}
