@@ -443,6 +443,9 @@ func erfInputs(g *Graph) map[string]bool {
 		if n.Op == "Div" && len(n.In) == 2 {
 			sensitive[n.In[1]] = true
 		}
+		if n.Op == "BatchNormalization" && len(n.In) == 5 {
+			sensitive[n.In[4]] = true
+		}
 		strict := n.Op == "Pow" || n.Op == "Sqrt" || n.Op == "Equal" || n.Op == "LessOrEqual" || n.Op == "Cast"
 		for _, out := range n.Out {
 			strict = strict || sensitive[out]

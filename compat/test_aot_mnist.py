@@ -178,3 +178,25 @@ func TestOverflow(t *testing.T){
                     self.compare(root, model, [x, np.array([0, 1, -0.125], dtype=np.float32)],
                                  "negative variance")
                     self.compare(root, model, [x, np.array([0, 1, 0], dtype=np.float32)])
+
+    def test_variance_after_erf(self):
+        weights = params()[:3] + [h.make_tensor("d", 1, [], [np.sqrt(2)])]
+        inputs = [value("x", [1, 3])] + [value(k, [3]) for k in ("a", "b", "other")]
+        nodes = []
+        for name in ("a", "b", "other"):
+            nodes.extend([h.make_node("Div", [name, "d"], [name + "_q"]),
+                          h.make_node("Erf", [name + "_q"], [name + "_e"])])
+        nodes.extend([h.make_node("Sub", ["a_e", "b_e"], ["var"]),
+                      norm("x", "y"),
+                      h.make_node("Add", ["other_e", "bias"], ["control"])])
+        outputs = [value("y", [1, 3]), value("b_q", [3]), value("control", [3])]
+        graph = h.make_graph(nodes, "variance", inputs, outputs, weights)
+        root, model = self.generate(graph)
+        code = (root / "model/model.go").read_text()
+        a = np.array([0.03, 0.3, 0.1], dtype=np.float32)
+        with self.subTest("rounding"):
+            self.compare(root, model, [np.ones((1, 3), dtype=np.float32), a, a.copy(), a.copy()])
+        with self.subTest("selection"):
+            self.assertIn("divForErf(in.Other,", code)
+            self.assertNotIn("divForErf(in.A,", code)
+            self.assertNotIn("divForErf(in.B,", code)
