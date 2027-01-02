@@ -45,6 +45,10 @@ jobs:
           grep -q -- '--- PASS: TestImport ' tests.log
           grep -q -- '--- PASS: TestConcurrentRun ' tests.log
           test "$(grep -c -- '--- PASS: TestConcurrentRun/shared' tests.log)" = 8
+      - name: Compare the elementwise kernels with scalar code
+        env:
+          CGO_ENABLED: '0'
+        run: go test -count=1 -run '^TestElementwise' ./internal/compiler
       - name: Run and benchmark a synthetic encoder
         env:
           CGO_ENABLED: '0'

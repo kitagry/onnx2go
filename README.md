@@ -59,7 +59,7 @@ Pow supports two FP32 inputs with broadcasting. ReduceMean supports FP32 data wi
 
 MatMul sums FP32 products in blocks of 256. Cancellation can lose small terms. For example, the dot product of 255 zeros followed by `[1e10, -1e10, 1]` with 258 ones returned 0 in both Go and ONNX Runtime 1.32.0 on the tested amd64 CPU. The exact sum is 1. Other kernels can round differently.
 
-On amd64 CPUs supporting the v4 baseline, build the generated package with `CGO_ENABLED=0 GOEXPERIMENT=simd GOAMD64=v4` to accelerate MatMul with eligible constant right operands. On arm64, `CGO_ENABLED=0 GOEXPERIMENT=simd` selects NEON kernels for MatMul. They round each multiply-add once, as ONNX Runtime does, so a result can differ from the scalar path in the last bit. Other builds retain the scalar path for constant right operands.
+On amd64 CPUs supporting the v4 baseline, build the generated package with `CGO_ENABLED=0 GOEXPERIMENT=simd GOAMD64=v4` to accelerate MatMul with eligible constant right operands. On arm64, `CGO_ENABLED=0 GOEXPERIMENT=simd` selects NEON kernels for MatMul, Erf and fused elementwise operations. The MatMul kernels round each multiply-add once, as ONNX Runtime does, so a result can differ from the scalar path in the last bit. Other builds retain the scalar path for constant right operands.
 
 ## Matrix graphs
 

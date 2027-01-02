@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -140,11 +141,23 @@ func TestElementwiseRun(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "compare_test.go"), []byte(elementComparison), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), "go", "test", ".")
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "GOWORK=off")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
+	testElements(t, root)
+}
+
+func testElements(t *testing.T, dir string) {
+	t.Helper()
+	runs := [][]string{{"test", "GOEXPERIMENT="}, {"vet", "GOOS=linux", "GOARCH=arm64", "GOEXPERIMENT="}, {"vet", "GOOS=linux", "GOARCH=arm64", "GOEXPERIMENT=simd"},
+		{"vet", "GOOS=linux", "GOARCH=amd64", "GOEXPERIMENT="}, {"vet", "GOOS=linux", "GOARCH=amd64", "GOAMD64=v3", "GOEXPERIMENT=simd"}, {"vet", "GOOS=linux", "GOARCH=amd64", "GOAMD64=v4", "GOEXPERIMENT=simd"}}
+	if runtime.GOARCH == "arm64" {
+		runs = append(runs, []string{"test", "GOEXPERIMENT=simd"})
+	}
+	for _, run := range runs {
+		cmd := exec.CommandContext(t.Context(), "go", run[0], "./...")
+		cmd.Dir = dir
+		cmd.Env = append(append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0", "GOFLAGS="), run[1:]...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v: %s", run, err, out)
+		}
 	}
 }
 
@@ -225,7 +238,7 @@ func TestElementwiseErf(t *testing.T) {
 	for _, v := range []struct {
 		file           string
 		scalar, vector int
-	}{{"default", 2, 0}, {"amd64", 2, 2}} {
+	}{{"default", 2, 0}, {"amd64", 2, 2}, {"arm64", 2, 2}} {
 		b, err := os.ReadFile(filepath.Join(dir, "elementwise_"+v.file+".go"))
 		if err != nil {
 			t.Fatal(err)
@@ -238,34 +251,27 @@ func TestElementwiseErf(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "bits_test.go"), []byte(erfBits), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), "go", "test", ".")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOWORK=off")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-
+	testElements(t, dir)
 }
 
 func TestErfLoopBoundary(t *testing.T) {
 	for _, tc := range []struct {
-		vector   bool
+		lanes    int
 		old, new string
 	}{
-		{false, "z := x.Data[i]", "z := x.Data[i+1]"},
-		{false, "z := x.Data[i]", "read()"},
-		{false, "y.Data[i] = p", "y.Data[i-1] = p"},
-		{false, "y.Data[i] = p", "write(p)"},
-		{true, "LoadFloat32x16(x[i:])", "LoadFloat32x16(x[:])"},
-		{true, "z := archsimd.LoadFloat32x16(x[i:])", "read()"},
-		{true, ".Store(y[i:])", ".Store(y[:])"},
-		{true, ".Store(y[i:])", ".Write(y[i:])"},
-		{true, ".Store(y[i:])", ""},
+		{0, "z := x.Data[i]", "z := x.Data[i+1]"},
+		{0, "z := x.Data[i]", "read()"},
+		{0, "y.Data[i] = p", "y.Data[i-1] = p"},
+		{0, "y.Data[i] = p", "write(p)"},
+		{16, "LoadFloat32x16(x[i:])", "LoadFloat32x16(x[:])"},
+		{16, "z := archsimd.LoadFloat32x16(x[i:])", "read()"},
+		{16, ".Store(y[i:])", ".Store(y[:])"},
+		{16, ".Store(y[i:])", ".Write(y[i:])"},
+		{16, ".Store(y[i:])", ""},
+		{4, "LoadFloat32x4(x[i:])", "LoadFloat32x4(x[:])"},
+		{4, ".Store(y[i:])", ".Store(y[:])"},
 	} {
-		path := "_aot/erf.go"
-		if tc.vector {
-			path = "_aot/erf_amd64.go"
-		}
+		path := map[int]string{0: "_aot/erf.go", 4: "_aot/erf_arm64.go", 16: "_aot/erf_amd64.go"}[tc.lanes]
 		src, err := aotFiles.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -286,7 +292,7 @@ func TestErfLoopBoundary(t *testing.T) {
 			ast.Inspect(f, func(n ast.Node) bool {
 				if loop, ok := n.(*ast.ForStmt); ok {
 					found = true
-					if bindErfLoop(loop.Body.List, "out", "in", tc.vector) != valid {
+					if bindErfLoop(loop.Body.List, "out", "in", tc.lanes) != valid {
 						t.Errorf("%s: %s", path, tc.new)
 					}
 				}
@@ -303,20 +309,62 @@ const erfBits = `package net
 import (
 "context"
 "math"
+"math/rand/v2"
 "testing"
 )
+// Inputs shorter than a vector take the scalar path.
+func scalarErf(x float32)float32{return erf(Tensor{[]int{1},[]float32{x}}).Data[0]}
 func TestBits(t *testing.T){
  p,e:=Load("weights.bin");if e!=nil{t.Fatal(e)}
+ rng:=rand.New(rand.NewPCG(1,2))
  for n:=1;n<=47;n++{
  x:=allocate[float32]([]int{1,n})
  for i:=range x.Data{
  v:=[]float32{0,math.Float32frombits(1<<31),math.SmallestNonzeroFloat32,-math.SmallestNonzeroFloat32,.921875,math.Nextafter32(.921875,1),3.925,-3.925,math.MaxFloat32,-math.MaxFloat32}
  x.Data[i]=v[i%len(v)]
+ if i%3==2{x.Data[i]=float32(rng.NormFloat64()*2)}
  }
- want:=erf(erf(x))
+ single:=erf(x)
  got,err:=p.Run(context.Background(),Input{X:x})
  if err!=nil{t.Fatal(err)}
- for i,v:=range got.Y.Data{if math.Float32bits(v)!=math.Float32bits(want.Data[i]){t.Fatal(n,i)}}
+ for i,v:=range got.Y.Data{
+ one:=scalarErf(x.Data[i])
+ if math.Float32bits(single.Data[i])!=math.Float32bits(one){t.Fatal("erf",n,i)}
+ if math.Float32bits(v)!=math.Float32bits(scalarErf(one)){t.Fatal(n,i)}
+ }
+ }
+}
+`
+
+func TestElementwiseOverflow(t *testing.T) {
+	g := elementModel(node("Mul", "a", "x", "c"), node("Erf", "y", "a"))
+	dir := filepath.Join(t.TempDir(), "net")
+	if elementCalls(t, elementCode(t, g, dir, aotOptions{})) != 1 {
+		t.Fatal("missing call")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "overflow_test.go"), []byte(elementOverflow), 0600); err != nil {
+		t.Fatal(err)
+	}
+	testElements(t, dir)
+}
+
+const elementOverflow = `package net
+import (
+"context"
+"math"
+"testing"
+)
+func TestOverflow(t *testing.T){
+ p,e:=Load("weights.bin");if e!=nil{t.Fatal(e)}
+ for _,n:=range []int{3,4,23}{
+ for i:=range n{
+ for _,v:=range []float32{math.MaxFloat32,-math.MaxFloat32}{
+ x:=allocate[float32]([]int{1,n})
+ if _,err:=p.Run(context.Background(),Input{X:x});err!=nil{t.Fatal(err)}
+ x.Data[i]=v
+ if _,err:=p.Run(context.Background(),Input{X:x});err==nil{t.Fatal("accepted overflow",n,i)}
+ }
+ }
  }
 }
 `

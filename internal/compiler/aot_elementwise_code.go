@@ -9,10 +9,10 @@ import (
 	"strings"
 )
 
-type elementKernel struct{ scalar, vector string }
+type elementKernel struct{ scalar, vector, neon string }
 
 func (a *aotGenerator) elementKernel(p elementPlan, nodes []*Node) elementKernel {
-	var scalar, vector strings.Builder
+	var scalar, vector, neon, constants strings.Builder
 	args := []string{"ws *workspace"}
 	vars := map[string]string{}
 	var shape, load strings.Builder
@@ -49,6 +49,21 @@ func (a *aotGenerator) elementKernel(p elementPlan, nodes []*Node) elementKernel
 		fmt.Fprintf(&scalar, "x%dv:=x%d.Data[i]\n", i, i)
 		fmt.Fprintf(&vector, "x%dv:=archsimd.LoadFloat32x16(x%d.Data[i:])\n", i, i)
 	}
+	neon.WriteString("for ;i+4<=len(y.Data);i+=4{\n")
+	for i := range p.tensors {
+		fmt.Fprintf(&neon, "x%dv:=archsimd.LoadFloat32x4(x%d.Data[i:])\n", i, i)
+	}
+	repeated := map[string]bool{}
+	repeat := func(x string) string {
+		if !strings.HasPrefix(x, "s") {
+			return x
+		}
+		if !repeated[x] {
+			repeated[x] = true
+			fmt.Fprintf(&constants, "%sv:=archsimd.BroadcastFloat32x4(%s)\n", x, x)
+		}
+		return x + "v"
+	}
 	step := 0
 	for j := p.start; j <= p.end; j++ {
 		n := nodes[j]
@@ -57,14 +72,20 @@ func (a *aotGenerator) elementKernel(p elementPlan, nodes []*Node) elementKernel
 		}
 		x := vars[n.In[0]]
 		v := fmt.Sprintf("t%d", step)
-		var expr, vec string
+		var expr, vec, lanes string
 		switch n.Op {
 		case "Erf":
-			emitElementErf(&scalar, v, x, false)
-			emitElementErf(&vector, v, x, true)
+			emitElementErf(&scalar, v, x, 0)
+			emitElementErf(&vector, v, x, 16)
+			setup := emitElementErf(&neon, v, x, 4)
+			if !repeated["erf"] {
+				repeated["erf"] = true
+				constants.WriteString(setup)
+			}
 		case "Neg":
 			expr = "-" + x
 			vec = x + ".Neg()"
+			lanes = vec
 		default:
 			y := vars[n.In[1]]
 			op := n.Op
@@ -75,14 +96,17 @@ func (a *aotGenerator) elementKernel(p elementPlan, nodes []*Node) elementKernel
 			sym := map[string]string{"Add": "+", "Sub": "-", "Mul": "*", "Div": "/"}[op]
 			expr = "float32(" + x + sym + y + ")"
 			vec = elementVector(x) + "." + op + "(" + elementVector(y) + ")"
+			lanes = repeat(x) + "." + op + "(" + repeat(y) + ")"
 		}
 		if n.Op != "Erf" {
 			fmt.Fprintf(&scalar, "%s:=%s\n", v, expr)
 			fmt.Fprintf(&vector, "%s:=%s\n", v, vec)
+			fmt.Fprintf(&neon, "%s:=%s\n", v, lanes)
 		}
 		if j == p.end {
 			fmt.Fprintf(&scalar, "y.Data[i]=%s\n", v)
 			fmt.Fprintf(&vector, "if bad.ToBits()!=0 {ws.release(y);return Tensor{},false}\n%s.Store(y.Data[i:])\n}\n", v)
+			fmt.Fprintf(&neon, "%s.Store(y.Data[i:])\n}\nif bad.ToInt32x4().ReduceMin()!=0 {ws.release(y);return Tensor{},false}\n", v)
 		} else {
 			fmt.Fprintf(&scalar, "if math.Float32bits(%s)&0x7f800000==0x7f800000{ws.release(y);return Tensor{},false}\n", v)
 			bits := v + ".AsUint32x16().And(mask).Equal(mask)"
@@ -91,6 +115,7 @@ func (a *aotGenerator) elementKernel(p elementPlan, nodes []*Node) elementKernel
 			} else {
 				fmt.Fprintf(&vector, "bad=bad.Or(%s)\n", bits)
 			}
+			fmt.Fprintf(&neon, "bad=bad.Or(%s.ToBits().And(mask).Equal(mask))\n", v)
 		}
 		vars[n.Out[0]] = v
 		step++
@@ -98,7 +123,8 @@ func (a *aotGenerator) elementKernel(p elementPlan, nodes []*Node) elementKernel
 	scalar.WriteString("}\nif finite(y)!=nil{ws.release(y);return Tensor{},false}\nreturn y,true\n}\n")
 	tail := scalar.String()
 	vector.WriteString(tail)
-	return elementKernel{head + tail, vector.String()}
+	setup := head + "var bad archsimd.Mask32x4\nmask:=archsimd.BroadcastUint32x4(0x7f800000)\n" + constants.String()
+	return elementKernel{head + tail, vector.String(), setup + neon.String() + tail}
 }
 
 func elementVector(x string) string {
@@ -112,37 +138,37 @@ func (a *aotGenerator) elementFiles(files map[string][]byte, pkg string) error {
 	if len(a.kernels) == 0 {
 		return nil
 	}
-	for _, simd := range []bool{false, true} {
+	for _, v := range []struct {
+		tag, file string
+		body      func(elementKernel) string
+	}{
+		{"!goexperiment.simd || (!amd64.v4 && !arm64)", "elementwise_default.go", func(k elementKernel) string { return k.scalar }},
+		{"goexperiment.simd && amd64.v4", "elementwise_amd64.go", func(k elementKernel) string { return k.vector }},
+		{"goexperiment.simd && arm64", "elementwise_arm64.go", func(k elementKernel) string { return k.neon }},
+	} {
 		var b strings.Builder
-		tag, file := "!goexperiment.simd || !amd64.v4", "elementwise_default.go"
-		if simd {
-			tag, file = "goexperiment.simd && amd64.v4", "elementwise_amd64.go"
-		}
-		fmt.Fprintf(&b, "//go:build %s\n\npackage %s\nimport \"math\"\n", tag, pkg)
-		if simd {
+		fmt.Fprintf(&b, "//go:build %s\n\npackage %s\nimport \"math\"\n", v.tag, pkg)
+		if v.file != "elementwise_default.go" {
 			b.WriteString("import \"simd/archsimd\"\n")
 		}
 		b.WriteString("import \"slices\"\nfunc sameElementShape(x,y Tensor)bool{return slices.Equal(x.Shape,y.Shape)}\n")
 		for i, k := range a.kernels {
-			body := k.scalar
-			if simd {
-				body = k.vector
-			}
-			fmt.Fprintf(&b, "func elementwise%d%s", i, body)
+			fmt.Fprintf(&b, "func elementwise%d%s", i, v.body(k))
 		}
 		src, err := format.Source([]byte(b.String()))
 		if err != nil {
 			return err
 		}
-		files[file] = src
+		files[v.file] = src
 	}
 	return nil
 }
 
-func emitElementErf(b *strings.Builder, out, in string, vector bool) {
+// emitElementErf inlines the Erf loop body. It returns the declarations that precede the loop.
+func emitElementErf(b *strings.Builder, out, in string, lanes int) string {
 	file, typ := "erf", "float32"
-	if vector {
-		file, typ = "erf_amd64", "archsimd.Float32x16"
+	if lanes > 0 {
+		file, typ = map[int]string{4: "erf_arm64", 16: "erf_amd64"}[lanes], fmt.Sprintf("archsimd.Float32x%d", lanes)
 	}
 	path := "_aot/" + file + ".go"
 	src, err := aotFiles.ReadFile(path)
@@ -151,6 +177,7 @@ func emitElementErf(b *strings.Builder, out, in string, vector bool) {
 	f, err := parser.ParseFile(set, path, src, 0)
 	check(err == nil, "invalid Erf source %s: %v", path, err)
 	var loop *ast.ForStmt
+	var setup strings.Builder
 	ast.Inspect(f, func(n ast.Node) bool {
 		if x, ok := n.(*ast.ForStmt); ok {
 			check(loop == nil, "ambiguous Erf loop in %s", path)
@@ -160,21 +187,36 @@ func emitElementErf(b *strings.Builder, out, in string, vector bool) {
 		return true
 	})
 	check(loop != nil && len(loop.Body.List) > 2, "missing Erf loop in %s", path)
-	check(bindErfLoop(loop.Body.List, out, in, vector), "invalid Erf boundaries in %s", path)
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		for _, s := range fn.Body.List {
+			if s == loop {
+				break
+			}
+			if text := astString(s); text != "i := 0" {
+				setup.WriteString(text + "\n")
+			}
+		}
+	}
+	check(bindErfLoop(loop.Body.List, out, in, lanes), "invalid Erf boundaries in %s", path)
 	fmt.Fprintf(b, "var %s %s\n", out, typ)
-	if vector {
+	if lanes == 16 {
 		fmt.Fprintln(b, "{v:=archsimd.BroadcastFloat32x16")
 	}
 	if err := format.Node(b, set, loop.Body); err != nil {
 		panic(err)
 	}
-	if vector {
+	if lanes == 16 {
 		b.WriteString("}")
 	}
 	b.WriteByte('\n')
+	return setup.String()
 }
 
-func bindErfLoop(stmts []ast.Stmt, out, in string, vector bool) bool {
+func bindErfLoop(stmts []ast.Stmt, out, in string, lanes int) bool {
 	if len(stmts) < 3 {
 		return false
 	}
@@ -183,15 +225,15 @@ func bindErfLoop(stmts []ast.Stmt, out, in string, vector bool) bool {
 		return false
 	}
 	input := "z := x.Data[i]"
-	if vector {
-		input = "z := archsimd.LoadFloat32x16(x[i:])"
+	if lanes > 0 {
+		input = fmt.Sprintf("z := archsimd.LoadFloat32x%d(x[i:])", lanes)
 	}
 	if astString(load) != input {
 		return false
 	}
 	last := len(stmts) - 1
 	var rhs ast.Expr
-	if vector {
+	if lanes > 0 {
 		expr, ok := stmts[last].(*ast.ExprStmt)
 		if !ok {
 			return false
