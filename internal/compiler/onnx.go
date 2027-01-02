@@ -62,6 +62,9 @@ type Attribute struct {
 	Kind  int32   `protobuf:"varint,20,opt,name=Kind"`
 }
 type Tensor struct {
+	Strings  [][]byte  `protobuf:"bytes,6,rep,name=Strings"`
+	Doubles  []float64 `protobuf:"fixed64,10,rep,packed,name=Doubles"`
+	Uints    []uint64  `protobuf:"varint,11,rep,packed,name=Uints"`
 	Int32s   []int32   `protobuf:"varint,5,rep,packed,name=Int32s"`
 	Dims     []int64   `protobuf:"varint,1,rep,packed,name=Dims"`
 	Kind     int32     `protobuf:"varint,2,opt,name=Kind"`

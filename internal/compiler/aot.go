@@ -168,17 +168,43 @@ func tensorName(k int32) string {
 	panic(invalid(fmt.Sprintf("unsupported tensor type %d", k)))
 }
 
+func scalarInt32Data(t *Tensor) bool {
+	return len(t.Dims) == 0 && t.Location == 0 && len(t.External) == 0 &&
+		len(t.Floats) == 0 && len(t.Ints) == 0 &&
+		len(t.Strings) == 0 && len(t.Doubles) == 0 && len(t.Uints) == 0
+}
+
+func boolConstant(t *Tensor) aotValue {
+	check(scalarInt32Data(t), "invalid BOOL constant")
+	var bit int32
+	switch {
+	case len(t.Raw) == 1 && len(t.Int32s) == 0:
+		bit = int32(t.Raw[0])
+	case len(t.Raw) == 0 && len(t.Int32s) == 1:
+		bit = t.Int32s[0]
+	default:
+		panic(invalid("invalid BOOL data"))
+	}
+	check(bit == 0 || bit == 1, "invalid BOOL value")
+	return aotValue{fmt.Sprintf("BoolTensor{Shape:[]int{},Data:[]bool{%t}}", bit == 1), 9, []int{}}
+}
+
 func (a *aotGenerator) weights(g *Graph) {
+	a.constants = map[*Tensor]aotValue{}
 	var tensors []*Tensor
 	tensors = append(tensors, g.Weights...)
 	for _, n := range g.Nodes {
 		for _, attr := range n.Attr {
-			if attr.T != nil {
-				tensors = append(tensors, attr.T)
+			if attr.T == nil {
+				continue
 			}
+			if a.opset == 14 && n.Domain == "" && n.Op == "Constant" && len(n.Attr) == 1 && attr.Name == "value" && attr.Kind == 4 && attr.T.Kind == 9 {
+				a.constants[attr.T] = boolConstant(attr.T)
+				continue
+			}
+			tensors = append(tensors, attr.T)
 		}
 	}
-	a.constants = map[*Tensor]aotValue{}
 	var count int
 	for _, t := range tensors {
 		count += len(t.Raw)

@@ -129,3 +129,12 @@ func TestAfterFailure(t *testing.T) {
             self.generate([x], nodes, [2], reject="unsupported tensor type")
         axis.output[0] = "y"
         self.generate([x], [axis, h.make_node("CumSum", ["x", "y"], ["z"])], [], reject="unsupported tensor type")
+
+    def test_mixed_data(self):
+        for data in ([0], bytes(4)):
+            for field, item in (("string_data", b""), ("double_data", 0.0), ("uint64_data", 0)):
+                with self.subTest(data=data, field=field):
+                    t = h.make_tensor("a", 6, [], data, raw=isinstance(data, bytes))
+                    getattr(t, field).append(item)
+                    axis = h.make_node("Constant", [], ["a"], value=t)
+                    self.generate([value("x", [2])], [axis, cumulative()], [2], reject="CumSum")
