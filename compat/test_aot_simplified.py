@@ -90,3 +90,14 @@ class TestSimplified(unittest.TestCase):
         for x, scale in (([], [1]), ([2, 3], []), ([2, 3], [1, 3]), ([2, 3], [2])):
             with self.subTest(x=x, scale=scale):
                 self.generate(x, scale, reject=True)
+
+    def test_reduction(self):
+        root = self.generate(["b", "n"], ["n"])
+        for width in (256, 8192):
+            for large in (4096, 2.0 ** 63, 2.0 ** 65):
+                with self.subTest(width=width, large=large):
+                    x = np.ones((2, width), dtype=np.float32)
+                    x[0, 0] = x[1, -1] = large
+                    if large == 2.0 ** 63:
+                        x[:, :8] = large
+                    self.compare(root, x, np.ones(width, dtype=np.float32))

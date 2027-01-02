@@ -9,11 +9,11 @@ func simplifiedLayerNormalization(x, scale Tensor, epsilon float32) Tensor {
 	y := allocate[float32](x.Shape)
 	for i := 0; i < len(x.Data); i += width {
 		row := x.Data[i : i+width]
-		var sum float32
+		var sum float64
 		for _, v := range row {
-			sum += v * v
+			sum += float64(v) * float64(v)
 		}
-		den := float32(math.Sqrt(float64(sum/float32(width) + epsilon)))
+		den := float32(math.Sqrt(float64(float32(sum)/float32(width) + epsilon)))
 		for j, v := range row {
 			y.Data[i+j] = (v / den) * scale.Data[j]
 		}
