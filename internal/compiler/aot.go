@@ -46,6 +46,9 @@ func generateAOT(raw []byte, dir string, override *string, opts aotOptions) (err
 	g := m.Graph
 	check(g != nil && len(g.Sparse) == 0 && len(m.Functions) == 0 && len(g.Outputs) > 0, "expected a dense graph with outputs")
 	a := aotGenerator{opset: aotOpset(m), values: map[string]aotValue{}, symbols: map[string]int{}, sources: map[string]bool{"base": true}}
+	if a.opset == 14 {
+		g = cumSumAxes(g)
+	}
 	a.generate(g, opts)
 	files := map[string][]byte{"weights.bin": a.data}
 	if root == "" {
