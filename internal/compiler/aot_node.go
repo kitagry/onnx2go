@@ -207,6 +207,11 @@ func (a *aotGenerator) node(i int, n *Node) {
 	case "Shape":
 		arity(1)
 		k = 7
+		rank := math.MinInt + i
+		if inputs[0].shape != nil {
+			rank = len(inputs[0].shape)
+		}
+		shape = []int{rank}
 	case "Cast":
 		arity(1)
 		target := integer("to", 0)
@@ -216,7 +221,19 @@ func (a *aotGenerator) node(i int, n *Node) {
 		k = int32(target)
 	case "Gather":
 		types(k, 7)
-		check(integer("axis", 0) == 0, "unsupported Gather axis")
+		axis := integer("axis", 0)
+		check(axis == 0 || axis == 1, "unsupported Gather axis")
+		if axis == 1 {
+			op = "gatherAxisOne"
+			fn = op
+			x, ids := inputs[0].shape, inputs[1].shape
+			if x != nil {
+				check(len(x) >= 2, "Gather rank")
+				if ids != nil {
+					shape = slices.Concat(x[:1], ids, x[2:])
+				}
+			}
+		}
 	case "Range":
 		types(7, 7, 7)
 		op = "sequence"
