@@ -14,6 +14,9 @@ import onnxruntime as ort
 @unittest.skipUnless(platform.machine() in ("arm64", "aarch64"), "compares arm64 kernels")
 class TestArm64Order(unittest.TestCase):
     def test_bitwise(self):
+        # ONNX Runtime selects separate SVE kernels for Softmax. test_tensor.py checks the order used here exactly.
+        info = Path("/proc/cpuinfo")
+        sve = info.exists() and "sve" in info.read_text().split()
         rng = np.random.default_rng(0)
         nodes, weights, inputs, outputs, values = [], [], [], [], []
 
@@ -86,7 +89,11 @@ func TestOrder(t *testing.T){
                 actual, start = np.fromfile(root / "net/output.bin", np.uint32), 0
                 for node, y in zip(nodes, expected, strict=True):
                     with self.subTest(op=node.op_type, shape=y.shape, inputs=len(node.input), experiment=experiment):
-                        np.testing.assert_array_equal(actual[start:start + y.size], y.ravel().view(np.uint32))
+                        bits = actual[start:start + y.size]
+                        if node.op_type == "Softmax" and sve:
+                            np.testing.assert_allclose(bits.view(np.float32), y.ravel(), rtol=1e-5, atol=1e-6)
+                        else:
+                            np.testing.assert_array_equal(bits, y.ravel().view(np.uint32))
                     start += y.size
 
 
