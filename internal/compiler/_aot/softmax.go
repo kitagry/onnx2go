@@ -13,6 +13,9 @@ func softmax(x Tensor, dim int64, pool ...*workspace) Tensor {
 	for i := 0; i < len(x.Data); i += n {
 		row := x.Data[i:][:n]
 		peak := slices.Max(row)
+		if orderedSoftmax(row, y.Data[i:i+n], peak) {
+			continue
+		}
 		var a [16]float32
 		start := softmaxBlocks(row, y.Data[i:i+n], peak, &a)
 		for j := start; j < n; j++ {

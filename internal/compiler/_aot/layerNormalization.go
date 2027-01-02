@@ -17,8 +17,12 @@ func layerNormalization(x, scale, bias Tensor, dim int64, epsilon float32, pool 
 		return t.Data[offset(index, x.Shape, t.Shape)]
 	}
 	y := allocate[float32](x.Shape, pool...)
+	vectors := len(scale.Shape) == 1 && len(scale.Data) == n && (bias.Data == nil || len(bias.Shape) == 1 && len(bias.Data) == n)
 	for i := 0; i < len(x.Data); i += n {
 		row := x.Data[i:][:n]
+		if vectors && orderedNormalize(row, scale.Data, bias.Data, y.Data[i:i+n], epsilon) {
+			continue
+		}
 		var sum float64
 		for _, v := range row {
 			sum += float64(v)
@@ -53,7 +57,7 @@ func layerNormalization(x, scale, bias Tensor, dim int64, epsilon float32, pool 
 		}
 		inv := 1 / float32(math.Sqrt(float64(variance)))
 		start = 0
-		if len(scale.Shape) == 1 && len(scale.Data) == n && (bias.Data == nil || len(bias.Shape) == 1 && len(bias.Data) == n) {
+		if vectors {
 			start = normalizeBlocks(row, scale.Data, bias.Data, y.Data[i:i+n], mean, inv)
 		}
 		for j := start; j < n; j++ {

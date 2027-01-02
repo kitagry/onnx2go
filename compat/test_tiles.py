@@ -1,4 +1,5 @@
 import os
+import platform
 from pathlib import Path
 import subprocess
 import tempfile
@@ -34,6 +35,7 @@ class TestTiles(unittest.TestCase):
                             "--aot", "--output", root / "net"], check=True,
                            cwd=Path(__file__).resolve().parents[1])
             self.assertTrue((root / "net/product_amd64.go").is_file())
+            self.assertTrue((root / "net/product_arm64.go").is_file())
             code = (root / "net/model.go").read_text()
             self.assertEqual(code.count("pack(p.weights["), 4)
             self.assertEqual(code.count(":= packedProduct("), 4)
@@ -115,10 +117,11 @@ func TestRecoveryColumns(t *testing.T){
 func TestProducts(t *testing.T){
  raw,err:=os.ReadFile("weights.bin");if err!=nil{t.Fatal(err)}
  p,err:=Load("weights.bin");if err!=nil{t.Fatal(err)}
+ rng:=rand.New(rand.NewPCG(1,2))
  for _,m:=range []int{1,4,5,7,10,13}{
   data:=func(k int)Tensor{
    x:=Tensor{Shape:[]int{m,k},Data:make([]float32,m*k)}
-   for i:=range x.Data{x.Data[i]=rand.Float32()-.5}
+   for i:=range x.Data{x.Data[i]=rng.Float32()-.5}
    return x
   }
   in:=Input{data(256),data(512),data(258),data(258),data(256),data(256),data(256),data(256),data(512),data(255),data(257)}
@@ -186,8 +189,91 @@ func testOverwrite(t *testing.T,n int){
  }
 }
 ''')
-            subprocess.run(["go", "test", "."], cwd=root / "net", check=True,
-                           env=dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="-buildvcs=false"))
+            (root / "net/store_arm64_test.go").write_text('''//go:build goexperiment.simd
+
+package net
+import("math";"testing")
+func TestPanelWidth(t *testing.T){
+ const k=512
+ for _,n:=range []int{48,96,192}{
+  w:=allocate[float32]([]int{k,n})
+  for i:=range w.Data{w.Data[i]=float32(i+1)}
+  pack(w)
+  for j:=0;j<n;j+=16{
+   for l:=range k{
+    for c:=range 16{
+     if w.Data[j*k+l*16+c]!=float32(l*n+j+c+1){t.Fatal(n,j,l,c)}
+    }
+   }
+  }
+ }
+}
+func TestOverwrite(t *testing.T){
+ for _,n:=range []int{48,96,192}{
+  for _,k:=range []int{256,512,768}{
+   for m:=1;m<=9;m++{
+    x,w:=allocate[float32]([]int{m,k}),allocate[float32]([]int{k,n})
+    for i:=range x.Data{x.Data[i]=float32(i%113-56)/16}
+    for i:=range w.Data{w.Data[i]=float32(i%83-41)/32}
+    for i:=range m{x.Data[(i+1)*k-1]=-.25}
+    for i:=range k{w.Data[i*n]=math.Float32frombits(0x80000000);w.Data[i*n+1]=0}
+    w.Data[(k-1)*n+1]=math.SmallestNonzeroFloat32
+    want:=matMul(x,w)
+    pack(w)
+    dirty:=make([]float32,m*n)
+    for i:=range dirty{dirty[i]=123}
+    tiled(x.Data,w.Data,dirty,m,k,n)
+    for i,v:=range dirty{
+     if math.Float32bits(v)!=math.Float32bits(want.Data[i]){t.Fatal(m,k,n,i,v,want.Data[i])}
+    }
+   }
+  }
+ }
+}
+func TestFusedColumns(t *testing.T){
+ for _,n:=range []int{1,2,3,4,5,7,17,49}{
+  w:=make([]float32,2*n)
+  for j:=range n{w[j]=1;w[n+j]=math.Float32frombits(0x3f800001)}
+  p:=make([]float32,n)
+  rowProduct([]float32{-0x1p-60,1.5},w,p)
+  for j,v:=range p{if math.Float32bits(v)!=0x3fc00001{t.Fatal(n,j,v)}}
+ }
+}
+func TestFusedRounding(t *testing.T){
+ const k,n=256,48
+ x,w:=allocate[float32]([]int{1,k}),allocate[float32]([]int{k,n})
+ x.Data[0],x.Data[1]=-0x1p-60,1.5
+ for j:=range n{w.Data[j]=1;w.Data[n+j]=math.Float32frombits(0x3f800001)}
+ dynamic:=matMul(x,w)
+ pack(w)
+ for i,v:=range packedProduct(x,w).Data{
+  // ONNX Runtime 1.32.0 on arm64 rounds once and returns this value.
+  if math.Float32bits(v)!=0x3fc00001||math.Float32bits(dynamic.Data[i])!=0x3fc00001{t.Fatal(i,v,dynamic.Data[i])}
+ }
+}
+func TestPartialRows(t *testing.T){
+ for n:=1;n<=51;n++{
+  for _,k:=range []int{1,2,255,256}{
+   a,w:=make([]float32,k),make([]float32,k*n)
+   for i:=range a{a[i]=float32(i%13-6)/7}
+   for i:=range w{w[i]=float32(i%17-8)/19}
+   raw,want:=make([]float32,n+2),make([]float32,n+2)
+   for i:=range raw{raw[i]=float32(1+i);want[i]=raw[i]}
+   rowProduct(a,w,raw[1:n+1:n+1])
+   scalarRow(a,w,want[1:n+1:n+1])
+   for i,v:=range raw{if math.Float32bits(v)!=math.Float32bits(want[i]){t.Fatal(n,k,i,v,want[i])}}
+  }
+ }
+}
+''')
+            env = dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="-buildvcs=false")
+            subprocess.run(["go", "test", "."], cwd=root / "net", check=True, env=env)
+            arm = dict(env, GOOS="linux", GOARCH="arm64", GOEXPERIMENT="simd")
+            subprocess.run(["go", "test", "-c", "-o", "arm.test", "."],
+                           cwd=root / "net", check=True, env=arm)
+            if platform.machine() in ("arm64", "aarch64"):
+                subprocess.run(["go", "test", "."], cwd=root / "net", check=True,
+                               env=dict(env, GOEXPERIMENT="simd"))
             env = dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="-buildvcs=false",
                        GOOS="linux", GOARCH="amd64", GOAMD64="v4", GOEXPERIMENT="simd")
             subprocess.run(["go", "test", "-c", "-o", "tile.test", "."],

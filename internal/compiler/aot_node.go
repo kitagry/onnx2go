@@ -166,6 +166,7 @@ func (a *aotGenerator) node(i int, n *Node, shapeOutputs map[string]bool, overri
 		}
 	case "MatMul":
 		a.sources["row_amd64"] = true
+		a.sources["row_arm64"] = true
 		a.sources["row_default"] = true
 		a.sources["row_v3_amd64"] = true
 		types(1, 1)

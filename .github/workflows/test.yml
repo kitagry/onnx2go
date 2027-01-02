@@ -55,3 +55,10 @@ jobs:
           grep -q -- '--- PASS: TestGeneratedEncoder ' encoder.log
           grep -q -- '--- PASS: TestRun ' encoder.log
           grep -q -- 'BenchmarkEncoder.*ns/op' encoder.log
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Compare the arm64 kernels with ONNX Runtime
+        run: |
+          python -m pip install --only-binary=:all: -r compat/requirements.txt
+          python -m unittest discover -s compat -k TestTiles -k TestArm64Order -k TestTensor
