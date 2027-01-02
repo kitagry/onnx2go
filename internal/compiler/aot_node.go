@@ -326,6 +326,30 @@ func (a *aotGenerator) node(i int, n *Node, shapeOutputs map[string]bool) {
 		shape = broadcastShape(inputs[0].shape, inputs[1].shape)
 		a.sources["binary"] = true
 		a.sources["broadcast"] = true
+	case "ReduceSum":
+		check(a.opset >= 13, "unsupported ReduceSum opset")
+		types(7, 7)
+		keep := integer("keepdims", 1)
+		check((keep == 0 || keep == 1) && integer("noop_with_empty_axes", 0) == 0, "unsupported ReduceSum attributes")
+		shape = slices.Clone(inputs[0].shape)
+		check(shape == nil || len(shape) > 0, "cannot ReduceSum a scalar")
+		dims := inputs[1].shape
+		check(dims == nil || len(dims) == 1 && dims[0] <= 1, "expected one ReduceSum axis at node %d", i)
+		for t, v := range a.constants {
+			if v.expr == inputs[1].expr {
+				axis := t.integer(0)
+				check(axis == -1 || axis >= 0 && (shape == nil || axis == int64(len(shape)-1)), "expected last axis for ReduceSum at node %d", i)
+				break
+			}
+		}
+		if shape != nil {
+			if keep == 1 {
+				shape[len(shape)-1] = 1
+			} else {
+				shape = shape[:len(shape)-1]
+			}
+		}
+		args = append(args, fmt.Sprint(keep == 1))
 	case "ReduceMean":
 		hasAxis := len(inputs) == 2 || attrs["axes"] != nil
 		checkAxis := func(axis int64) {
