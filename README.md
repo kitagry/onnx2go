@@ -51,6 +51,8 @@ Opset 14 supports NonZero on BOOL matrices with at least one true element and Ga
 
 Opset 14 supports inclusive forward CumSum on nonempty INT64 vectors with a scalar INT64 axis of 0 or -1. A private scalar INT32 Constant used only as a CumSum axis is also accepted. Run rejects intermediate overflow. A single-element vector can produce an empty internal prefix in a private `Slice(x, [0], [-1], [0], [1]) → CumSum(axis=0) → Concat([0], sums, axis=0)` chain with constant parameters.
 
+Opset 14 accepts a restricted Loop with a positive trip count, a constant true condition and one scan output. Each iteration slices a nonempty interval of INT64 IDs, gathers FP32 matrix rows and averages them along axis zero. Empty intervals and loop-carried values are unsupported.
+
 Opsets 14, 17 and 18 support INT64 ReduceSum with an explicit one-element last-axis vector and `noop_with_empty_axes=0` (the default). Run rejects any intermediate sum outside the INT64 range in input order.
 
 Pow supports two FP32 inputs with broadcasting. ReduceMean supports FP32 data with a single last axis or omitted axes. Opset 14 also accepts FP32 matrices with explicit `axes=[0]` and `keepdims=0`, summing rows in input order in FP32. Omitted axes reduce all dimensions unless opset 18 sets `noop_with_empty_axes=1`. Opset 11 Softmax defaults to axis 1 and requires the last axis. Opset 11 excludes Split and LessOrEqual. LayerNormalization requires opset 17 or 18.
