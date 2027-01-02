@@ -97,8 +97,10 @@ class TestLoop(unittest.TestCase):
         root = self.build(graph())
         for args in [(0, [0], [1], [0]), (2**63-1, [0], [1], [0]), (2, [0], [1, 1], [0]),
                      (2, [0, 0], [1], [0]), (1, [-1], [1], [0]), (1, [0], [2], [0]),
-                     (1, [0], [0], [0]), (1, [1], [0], [0]), (1, [0], [1], [-5]), (1, [0], [1], [4])]:
+                     (1, [-1], [-1], [0]), (1, [2], [2], [0]), (1, [1], [0], [0]), (1, [0], [1], [-5]), (1, [0], [1], [4])]:
             self.run_model(root, *map(np.asarray, args), np.ones((4, 3)), reject=True)
+        self.run_model(root, np.array(1), np.array([0]), np.array([0]), np.array([], np.int64),
+                       np.ones((1, 3)), reject=True)
         self.run_model(root, np.array(32769), np.zeros(32769, np.int64), np.ones(32769, np.int64),
                        np.array([0]), np.ones((1, 32768), np.float32), reject=True)
         g = graph()
@@ -155,11 +157,17 @@ func TestOwnership(t *testing.T) {
             if err!=nil||!slices.Equal(again.Out.Data,want){t.Fatal("retry",err)}
         })
     }
+    empty:=x
+    empty.Ends=vec(0,0,0)
+    zeros,err:=p.Run(ctx,empty)
+    if err!=nil||!slices.Equal(zeros.Out.Data,[]float32{0,0,0}) {t.Fatal("empty rows",err)}
+    if part,err:=p.Run(&cancel{ctx,11},empty);err!=context.Canceled||part.Out.Data!=nil {t.Fatal("empty cancellation",err)}
+    if y.Out.Data[0]!=5||empty.Ids.Data[0]!=0 {t.Fatal("modified input or output")}
     x.Table.Data[0]=math.MaxFloat32
     if _,err=p.Run(ctx,x);err==nil {t.Fatal("overflow")}
     x.Table.Data[0]=7
     z,err:=p.Run(ctx,x)
-    if err!=nil||z.Out.Data[2]!=7||y.Out.Data[0]!=5||x.Table.Data[0]!=7 {t.Fatal(err)}
+    if err!=nil||z.Out.Data[2]!=7||zeros.Out.Data[2]!=0||y.Out.Data[0]!=5||x.Table.Data[0]!=7 {t.Fatal(err)}
 }
 ''')
         subprocess.run(["go", "test", "."], cwd=root, check=True)
@@ -290,3 +298,22 @@ func TestRetry(t *testing.T) {
             self.run_model(root, *args, np.ones((2, 1)))
             args[1:3] = [np.array([1]), np.array([2])]
             self.assertIn("Loop index out of range", self.run_model(root, *args, np.ones((2, 1)), reject=True))
+
+    def test_empty_intervals(self):
+        root = self.build(graph())
+        session = ort.InferenceSession(str(root / "input.onnx"), providers=["CPUExecutionProvider"])
+        table = np.arange(12, dtype=np.float32).reshape(4, 3)
+        ids = np.array([3, 1, 2], np.int64)
+        for starts, ends in [([0, 0], [0, 2]), ([0, 2, 2], [2, 2, 3]), ([1, 3], [3, 3]),
+                             ([0, 1, 1, 1], [1, 1, 1, 3]), ([0, 1, 3], [0, 1, 3])]:
+            with self.subTest(starts=starts, ends=ends):
+                args = [np.array(v, np.int64) for v in (len(starts), starts, ends)] + [ids, table]
+                expected = np.zeros((len(starts), 3), np.float32)
+                for i, (lo, hi) in enumerate(zip(starts, ends, strict=True)):
+                    if lo != hi:
+                        expected[i] = table[ids[lo:hi]].mean(axis=0)
+                ref, = session.run(None, {v.name: a for v, a in zip(session.get_inputs(), args, strict=True)})
+                self.assertTrue(np.isfinite(ref).all())
+                np.testing.assert_array_equal(ref, expected)
+                actual, = self.run_model(root, *args)
+                np.testing.assert_array_equal(actual, expected)

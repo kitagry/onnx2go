@@ -6,7 +6,7 @@ func loopRows(ctx context.Context, trip, starts, ends, ids IntTensor, table Tens
 	if err := ctx.Err(); err != nil {
 		return Tensor{}, err
 	}
-	require(len(trip.Shape) == 0 && len(trip.Data) == 1 && len(starts.Shape) == 1 && len(ends.Shape) == 1 && len(ids.Shape) == 1 && len(table.Shape) == 2, "invalid Loop inputs")
+	require(len(trip.Shape) == 0 && len(trip.Data) == 1 && len(starts.Shape) == 1 && len(ends.Shape) == 1 && len(ids.Shape) == 1 && len(ids.Data) > 0 && len(table.Shape) == 2, "invalid Loop inputs")
 	count := trip.Data[0]
 	rows, width := int64(table.Shape[0]), table.Shape[1]
 	matches := func(d int, n int64) bool {
@@ -28,11 +28,14 @@ func loopRows(ctx context.Context, trip, starts, ends, ids IntTensor, table Tens
 			return Tensor{}, err
 		}
 		lo, hi := starts.Data[i], ends.Data[i]
-		require(0 <= lo && lo < hi && hi <= int64(len(ids.Data)), "invalid Loop interval")
+		require(0 <= lo && lo <= hi && hi <= int64(len(ids.Data)), "invalid Loop interval")
 	}
 	for i := range int(count) {
+		if err := ctx.Err(); err != nil {
+			return Tensor{}, err
+		}
 		for j, id := range ids.Data[starts.Data[i]:ends.Data[i]] {
-			if j%4096 == 0 {
+			if j > 0 && j%4096 == 0 {
 				if err := ctx.Err(); err != nil {
 					return Tensor{}, err
 				}
@@ -49,6 +52,9 @@ func loopRows(ctx context.Context, trip, starts, ends, ids IntTensor, table Tens
 			return Tensor{}, err
 		}
 		lo, hi := starts.Data[i], ends.Data[i]
+		if lo == hi {
+			continue
+		}
 		dst := y.Data[i*width:][:width]
 		for _, id := range ids.Data[lo:hi] {
 			if id < 0 {
