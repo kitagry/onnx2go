@@ -218,3 +218,21 @@ func main(){
 }
 ''')
         subprocess.run(["go", "run", "."], cwd=root, check=True)
+
+    def test_pow_after_erf(self):
+        def check(root, model):
+            code = (root / "net/model.go").read_text()
+            self.assertIn(":= div(", code)
+            self.assertNotIn(":= divForErf(", code)
+
+        x = h.make_tensor_value_info("x", 1, [1])
+        y = h.make_tensor_value_info("y", 1, [1])
+        scale = h.make_tensor("scale", 1, [], [np.sqrt(2)])
+        for args in (["delta", "x"], ["x", "delta"]):
+            with self.subTest(args=args):
+                nodes = [h.make_node("Div", ["x", "scale"], ["q"]),
+                         h.make_node("Erf", ["q"], ["e"]),
+                         h.make_node("Sub", ["e", "x"], ["delta"]),
+                         h.make_node("Pow", args, ["y"])]
+                graph = h.make_graph(nodes, "power", [x], [y], [scale])
+                self.generate([h.make_opsetid("", 18)], True, graph, check)

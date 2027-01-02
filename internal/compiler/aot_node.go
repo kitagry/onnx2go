@@ -309,7 +309,7 @@ func erfInputs(g *Graph) map[string]bool {
 		if n.Op == "Div" && len(n.In) == 2 {
 			sensitive[n.In[1]] = true
 		}
-		strict := n.Op == "Sqrt" || n.Op == "Equal" || n.Op == "LessOrEqual" || n.Op == "Cast"
+		strict := n.Op == "Pow" || n.Op == "Sqrt" || n.Op == "Equal" || n.Op == "LessOrEqual" || n.Op == "Cast"
 		for _, out := range n.Out {
 			strict = strict || sensitive[out]
 		}
