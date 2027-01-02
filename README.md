@@ -53,7 +53,7 @@ Opset 14 supports inclusive forward CumSum on nonempty INT64 vectors with a scal
 
 Opsets 14, 17 and 18 support INT64 ReduceSum with an explicit one-element last-axis vector and `noop_with_empty_axes=0` (the default). Run rejects any intermediate sum outside the INT64 range in input order.
 
-Pow supports two FP32 inputs with broadcasting. ReduceMean supports FP32 data with a single last axis or omitted axes. Omitted axes reduce all dimensions unless opset 18 sets `noop_with_empty_axes=1`. Opset 11 Softmax defaults to axis 1 and requires the last axis. Opset 11 excludes Split and LessOrEqual. LayerNormalization requires opset 17 or 18.
+Pow supports two FP32 inputs with broadcasting. ReduceMean supports FP32 data with a single last axis or omitted axes. Opset 14 also accepts FP32 matrices with explicit `axes=[0]` and `keepdims=0`, summing rows in input order in FP32. Omitted axes reduce all dimensions unless opset 18 sets `noop_with_empty_axes=1`. Opset 11 Softmax defaults to axis 1 and requires the last axis. Opset 11 excludes Split and LessOrEqual. LayerNormalization requires opset 17 or 18.
 
 MatMul sums FP32 products in blocks of 256. Cancellation can lose small terms. For example, the dot product of 255 zeros followed by `[1e10, -1e10, 1]` with 258 ones returned 0 in both Go and ONNX Runtime 1.32.0 on the tested amd64 CPU. The exact sum is 1. Other kernels can round differently.
 

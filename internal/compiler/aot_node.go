@@ -379,6 +379,22 @@ func (a *aotGenerator) node(i int, n *Node, shapeOutputs map[string]bool, prefix
 		}
 		args = append(args, fmt.Sprint(keep == 1))
 	case "ReduceMean":
+		if a.opset == 14 && attrs["axes"] != nil && slices.Equal(attrs["axes"].Ints, []int64{0}) && attrs["keepdims"] != nil && attrs["keepdims"].I == 0 {
+			types(1)
+			dims := inputs[0].shape
+			if dims == nil || len(dims) == 2 {
+				attr("axes", 7)
+				attr("keepdims", 2)
+				if dims != nil {
+					shape = slices.Clone(dims[1:])
+				}
+				a.sources["reduceMean"] = true
+				a.sources["axis"] = true
+				op = "reduceMeanRows"
+				fn = op
+				break
+			}
+		}
 		hasAxis := len(inputs) == 2 || attrs["axes"] != nil
 		checkAxis := func(axis int64) {
 			shape := inputs[0].shape
