@@ -23,12 +23,23 @@ func loopRows(ctx context.Context, trip, starts, ends, ids IntTensor, table Tens
 				id += rows
 			}
 			require(0 <= id && id < rows, "Loop index out of range")
-			for j, x := range table.Data[int(id)*width:][:width] {
-				dst[j] += x
+			src := table.Data[int(id)*width:][:width]
+			for start := 0; start < width; start += 4096 {
+				if err := ctx.Err(); err != nil {
+					return Tensor{}, err
+				}
+				for j := start; j < min(start+4096, width); j++ {
+					dst[j] += src[j]
+				}
 			}
 		}
-		for j := range dst {
-			dst[j] /= float32(hi - lo)
+		for start := 0; start < width; start += 4096 {
+			if err := ctx.Err(); err != nil {
+				return Tensor{}, err
+			}
+			for j := start; j < min(start+4096, width); j++ {
+				dst[j] /= float32(hi - lo)
+			}
 		}
 	}
 	return y, nil

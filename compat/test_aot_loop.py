@@ -112,6 +112,7 @@ package main
 import (
     "context"
     "math"
+    "slices"
     "testing"
     "example.org/probe/model"
 )
@@ -131,6 +132,28 @@ func TestOwnership(t *testing.T) {
     y,err:=p.Run(ctx,x)
     if err!=nil { t.Fatal(err) }
     if _,err=p.Run(&cancel{ctx,4},x);err!=context.Canceled {t.Fatal(err)}
+    for _,tc:=range []struct{name string; ids,width,stop int}{
+        {"many IDs",16,1,10},
+        {"wide sum",1,16385,8},
+        {"wide division",1,16385,12},
+    }{
+        t.Run(tc.name,func(t *testing.T){
+            one:=model.Input{Trip:model.IntTensor{Data:[]int64{1}},Starts:vec(0),Ends:vec(int64(tc.ids)),
+                Ids:vec(make([]int64,tc.ids)...),Table:model.Tensor{Shape:[]int{1,tc.width},Data:make([]float32,tc.width)}}
+            for j:=range one.Table.Data { one.Table.Data[j]=float32(j+1) }
+            want:=slices.Clone(one.Table.Data)
+            if tc.name=="wide sum" {
+                one.Ids=vec(0,1)
+                one.Ends=vec(2)
+            }
+            got,err:=p.Run(&cancel{ctx,tc.stop},one)
+            if err!=context.Canceled||got.Out.Data!=nil||got.Out.Shape!=nil {t.Errorf("cancel: %v",err)}
+            if !slices.Equal(one.Table.Data,want)||y.Out.Data[2]!=5 {t.Fatal("modified data")}
+            one.Ends=vec(int64(tc.ids))
+            again,err:=p.Run(ctx,one)
+            if err!=nil||!slices.Equal(again.Out.Data,want){t.Fatal("retry",err)}
+        })
+    }
     x.Table.Data[0]=math.MaxFloat32
     if _,err=p.Run(ctx,x);err==nil {t.Fatal("overflow")}
     x.Table.Data[0]=7
