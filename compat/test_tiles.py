@@ -196,3 +196,89 @@ func testOverwrite(t *testing.T,n int){
             flags = {"avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"}
             if info.exists() and flags.issubset(info.read_text().split()):
                 subprocess.run(["./tile.test"], cwd=root / "net", check=True)
+
+    def test_v3_rows(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cli = root / "onnx2go"
+            subprocess.run(["go", "build", "-o", cli, "./cmd/onnx2go"],
+                           cwd=Path(__file__).resolve().parents[1], check=True)
+            x = h.make_tensor_value_info("x", 1, [1, 2])
+            w = h.make_tensor_value_info("w", 1, [2, "N"])
+            nodes = [h.make_node("MatMul", ["x", "w"], ["product"]),
+                     h.make_node("Add", ["product", "offset"], ["sum"]),
+                     h.make_node("Equal", ["product", "limit"], ["same"]),
+                     h.make_node("Cast", ["sum"], ["integer"], to=7)]
+            weights = [h.make_tensor("offset", 1, [], [0.5 - 2**-22]),
+                       h.make_tensor("limit", 1, [], [1.5 + 2**-22])]
+            outputs = [h.make_tensor_value_info(name, kind, [1, "N"]) for name, kind in
+                       (("product", 1), ("sum", 1), ("same", 9), ("integer", 7))]
+
+            def generate(name, graph):
+                model = h.make_model(graph, opset_imports=[h.make_opsetid("", 18)], ir_version=9)
+                onnx.save(model, root / "test.onnx")
+                dest = root / name / "net"
+                dest.parent.mkdir()
+                subprocess.run([cli, "generate", root / "test.onnx", "--aot", "--output", dest],
+                               check=True)
+                return dest
+
+            unused = generate("unused", h.make_graph([h.make_node("Relu", ["x"], ["y"])],
+                              "relu", [x], [h.make_tensor_value_info("y", 1, [1, 2])]))
+            self.assertFalse((unused / "row_v3_amd64.go").exists())
+            env = dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="-buildvcs=false",
+                       GOOS="linux", GOARCH="amd64", GOAMD64="v3", GOEXPERIMENT="simd")
+            info = Path("/proc/cpuinfo")
+            flags = {"avx2", "fma", "bmi1", "bmi2", "f16c", "abm", "movbe", "xsave"}
+            for name, public in (("all", outputs), ("final", outputs[2:])):
+                dest = generate(name, h.make_graph(nodes, "rounding", [x, w], public, weights))
+                self.assertTrue((dest / "row_v3_amd64.go").exists())
+                intermediate = """
+   if math.Float32bits(out.Product.Data[j])!=0x3fc00002 || out.Sum.Data[j]!=2 {t.Fatal(n,j)}
+""" if name == "all" else ""
+                (dest / "rows_test.go").write_text('''package net
+import("context";"math";"testing";"slices")
+func TestRounding(t *testing.T){
+ p,err:=Load("weights.bin");if err!=nil{t.Fatal(err)}
+ for _,n:=range []int{3,4,5,7,8,9,15,16,17,20}{
+  x:=Tensor{[]int{1,2},[]float32{-0x1p-60,1.5}}
+  w:=allocate[float32]([]int{2,n})
+  for j:=range n{w.Data[j]=1;w.Data[n+j]=math.Float32frombits(0x3f800001)}
+  out,err:=p.Run(context.Background(),Input{X:x,W:w});if err!=nil{t.Fatal(err)}
+  for j:=range n{
+   if !out.Same.Data[j]||out.Integer.Data[j]!=2{t.Fatal(n,j)}
+''' + intermediate + '''
+  }
+ }
+}
+func TestPartial(t *testing.T){
+ for n:=1;n<=51;n++{
+  x,w:=allocate[float32]([]int{1,513}),allocate[float32]([]int{513,n})
+  x.Data[255],x.Data[256],x.Data[512]=2e38,2e38,1
+  for j:=range n{w.Data[255*n+j]=2;w.Data[256*n+j]=-2;w.Data[512*n+j]=float32(j+1)}
+  for j,v:=range matMul(x,w).Data{if v!=float32(j+1){t.Fatal(n,j,v)}}
+  w.Data[256*n+n-1]=2
+  if finite(matMul(x,w))==nil{t.Fatal("overflow accepted")}
+  for _,k:=range []int{1,2,255,256,257,513}{
+   a,w:=make([]float32,k),make([]float32,k*n)
+   for i:=range a{a[i]=float32(i%13-6)/7}
+   for i:=range w{w[i]=float32(i%17-8)/19}
+   ax,wx:=slices.Clone(a),slices.Clone(w)
+   raw:=make([]float32,n+2)
+   for i:=range raw{raw[i]=float32(1+i)}
+   p:=raw[1:n+1:n+1]
+   want:=slices.Clone(p)
+   for j:=0;j<k;j+=256{
+    end:=min(j+256,k)
+    scalarRow(a[j:end],w[j*n:end*n],want)
+    rowProduct(a[j:end],w[j*n:end*n],p)
+    for i,v:=range p{if math.Float32bits(v)!=math.Float32bits(want[i]){t.Fatal(n,k,j,i,v,want[i])}}
+    if raw[0]!=1||raw[n+1]!=float32(n+2)||!slices.Equal(a,ax)||!slices.Equal(w,wx){t.Fatal(n,k)}
+   }
+  }
+ }
+}
+''')
+                subprocess.run(["go", "test", "-c", "-o", "rows.test", "."], cwd=dest, env=env, check=True)
+                if info.exists() and flags.issubset(info.read_text().split()):
+                    subprocess.run(["./rows.test"], cwd=dest, check=True)
