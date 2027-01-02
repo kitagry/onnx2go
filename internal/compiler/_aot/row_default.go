@@ -1,4 +1,4 @@
-//go:build !goexperiment.simd || !amd64.v4
+//go:build !goexperiment.simd || !amd64.v3
 
 package model
 
