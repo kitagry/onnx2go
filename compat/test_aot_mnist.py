@@ -64,6 +64,9 @@ class TestMNIST(unittest.TestCase):
         feed = {i.name: x for i, x in zip(session.get_inputs(), inputs, strict=True)}
         for actual, expected in zip(json.loads(result.stdout), session.run(None, feed), strict=True):
             self.assertEqual(tuple(actual["Shape"]), expected.shape)
+            if expected.dtype == np.int64:
+                np.testing.assert_array_equal(actual["Data"], expected.flatten())
+                continue
             np.testing.assert_allclose(actual["Data"], expected.flatten(), atol=1e-5,
                                        rtol=1e-4, equal_nan=False)
 
@@ -145,3 +148,33 @@ func TestOverflow(t *testing.T){
 }
 """)
         subprocess.run(["go", "test", "./model"], cwd=root, check=True)
+
+    def test_rounding(self):
+        weights = [h.make_tensor(name, 1, [1], [x])
+                   for name, x in zip(("scale", "bias", "mean", "var"), (1, 0, 0, 1))]
+        nodes = [norm("x", "z", epsilon=1e-7), h.make_node("Cast", ["z"], ["y"], to=7)]
+        graph = h.make_graph(nodes, "rounding", [value("x", [1, 1])], [value("y", [1, 1], 7)], weights)
+        root, model = self.generate(graph)
+        self.compare(root, model, [np.ones((1, 1), dtype=np.float32)])
+
+    def test_variance(self):
+        for source in ("initializer", "constant", "input"):
+            with self.subTest(source=source):
+                weights = params()[:3]
+                inputs = [value("x", [1, 3])]
+                nodes = []
+                var = h.make_tensor("var", 1, [3], [0, 1, -0.125])
+                if source == "initializer":
+                    weights.append(var)
+                elif source == "constant":
+                    nodes.append(h.make_node("Constant", [], ["var"], value=var))
+                else:
+                    inputs.append(value("var", [3]))
+                nodes.append(norm("x", "y", epsilon=0.25))
+                graph = h.make_graph(nodes, "variance", inputs, [value("y", [1, 3])], weights)
+                root, model = self.generate(graph, reject=source != "input")
+                if source == "input":
+                    x = np.ones((1, 3), dtype=np.float32)
+                    self.compare(root, model, [x, np.array([0, 1, -0.125], dtype=np.float32)],
+                                 "negative variance")
+                    self.compare(root, model, [x, np.array([0, 1, 0], dtype=np.float32)])

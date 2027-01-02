@@ -113,6 +113,14 @@ func (a *aotGenerator) node(i int, n *Node) {
 				}
 			}
 		}
+		for t, v := range a.constants {
+			if v.expr == inputs[4].expr {
+				for j := range int(t.Dims[0]) {
+					check(t.float(j) >= 0, "negative variance")
+				}
+				break
+			}
+		}
 	case "Flatten":
 		types(1)
 		check(integer("axis", 1) == 1, "unsupported Flatten axis")

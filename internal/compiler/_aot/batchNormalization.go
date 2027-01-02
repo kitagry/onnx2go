@@ -10,9 +10,12 @@ func batchNormalization(x, scale, bias, mean, variance Tensor, epsilon float32, 
 	}
 	y := allocate[float32](x.Shape, pool...)
 	for j := range n {
-		factor := float64(scale.Data[j]) / math.Sqrt(float64(variance.Data[j])+float64(epsilon))
+		require(variance.Data[j] >= 0, "negative variance")
+		std := float32(math.Sqrt(float64(variance.Data[j] + epsilon)))
+		factor := scale.Data[j] * (1 / std)
+		offset := bias.Data[j] - float32(mean.Data[j]*factor)
 		for i := j; i < len(x.Data); i += n {
-			y.Data[i] = float32((float64(x.Data[i])-float64(mean.Data[j]))*factor + float64(bias.Data[j]))
+			y.Data[i] = float32(x.Data[i]*factor) + offset
 		}
 	}
 	return y
