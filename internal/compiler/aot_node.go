@@ -184,7 +184,28 @@ func (a *aotGenerator) node(i int, n *Node) {
 	case "Reshape":
 		types(k, 7)
 		if a.opset >= 14 {
-			check(integer("allowzero", 0) == 0, "unsupported Reshape allowzero")
+			switch integer("allowzero", 0) {
+			case 0:
+			case 1:
+				for t, v := range a.constants {
+					if v.expr != inputs[1].expr {
+						continue
+					}
+					check(len(t.Dims) == 1, "expected Reshape vector")
+					shape = make([]int, t.Dims[0])
+					size := int64(1)
+					for j := range shape {
+						d := t.integer(j)
+						check(d > 0 && d <= (1<<30)/size, "invalid Reshape dimension")
+						size *= d
+						shape[j] = int(d)
+					}
+					break
+				}
+				check(shape != nil, "expected constant Reshape shape for allowzero=1")
+			default:
+				panic(invalid("unsupported Reshape allowzero"))
+			}
 		}
 	case "Unsqueeze", "Squeeze":
 		if a.opset == 11 && (n.Op == "Unsqueeze" || attrs["axes"] != nil) {
