@@ -74,7 +74,7 @@ func testPackedRecovery(t *testing.T,n int){
  w:=allocate[float32]([]int{k,n})
  for i:=range w.Data{w.Data[i]=1}
  pack(w)
- for _,m:=range []int{6,7,8}{
+ for _,m:=range []int{2,3,4,5,6,7,8}{
   x,old:=allocate[float32]([]int{m,k}),allocate[float32]([]int{m,n})
   for i:=range old.Data{old.Data[i]=91}
   for i:=range m{
@@ -87,12 +87,15 @@ func testPackedRecovery(t *testing.T,n int){
   ws.free=map[int][][]float32{m*n:{old.Data}}
   ws.retained=m*n
   got:=packedProduct(x,w,&ws)
-  if &old.Data[0]!=&got.Data[0]{t.Fatal("reuse")}
+  if m*n>=minBufferSize && &old.Data[0]!=&got.Data[0]{t.Fatal("reuse")}
   for i,v:=range got.Data{if i/n%2==0&&v!=9||i/n%2==1&&v!=2e38{t.Fatal(m,i,v)}}
  }
 }
 func TestRecoveryColumns(t *testing.T){
- const m,k=7,768
+ for _,m:=range []int{2,5,7,8}{testRecoveryColumns(t,m)}
+}
+func testRecoveryColumns(t *testing.T,m int){
+ const k=768
  for _,n:=range []int{96,192,384}{
   x,w:=allocate[float32]([]int{m,k}),allocate[float32]([]int{k,n})
   for j:=range n{
@@ -115,7 +118,7 @@ func TestRecoveryColumns(t *testing.T){
 func TestProducts(t *testing.T){
  raw,err:=os.ReadFile("weights.bin");if err!=nil{t.Fatal(err)}
  p,err:=Load("weights.bin");if err!=nil{t.Fatal(err)}
- for _,m:=range []int{1,4,5,7,10,13}{
+ for _,m:=range []int{1,2,4,5,7,8,10,13}{
   data:=func(k int)Tensor{
    x:=Tensor{Shape:[]int{m,k},Data:make([]float32,m*k)}
    for i:=range x.Data{x.Data[i]=rand.Float32()-.5}
@@ -174,6 +177,9 @@ func testOverwrite(t *testing.T,n int){
    for i:=range m{x.Data[(i+1)*k-1]=-.25}
    for i:=range k{w.Data[i*n]=math.Float32frombits(0x80000000);w.Data[i*n+1]=0}
    w.Data[(k-1)*n+1]=math.SmallestNonzeroFloat32
+   for _,col:=range []int{47,48,63,64}{
+    for j:=range k{w.Data[j*n+col]=float32(col+j%3)}
+   }
    want:=matMul(x,w)
    pack(w)
    dirty:=make([]float32,m*n)
