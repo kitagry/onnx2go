@@ -13,6 +13,8 @@ import onnxruntime as ort
 ROOT = Path(__file__).resolve().parents[1]
 MS = "com.microsoft"
 IMPORTS = (("", 14), (MS, 1))
+UNUSED = (("ai.onnx.ml", 5), ("ai.onnx.training", 1), ("ai.onnx.preview.training", 1),
+          ("com.microsoft.experimental", 1), ("com.microsoft.nchwc", 1), ("org.pytorch.aten", 1))
 
 
 def graph(domain=MS, op="FastGelu", kind=1, bias=False, extra=False, **attrs):
@@ -112,3 +114,32 @@ class TestFastGelu(unittest.TestCase):
         g = fused_graph()
         g.node[2].domain = MS
         self.generate(g, reject=True)
+
+    def test_unused_imports(self):
+        g = fused_graph()
+        x = np.array([[-2, 0, 2], [0.1, 0.2, 0.3]], dtype=np.float32)
+
+        def artifacts(imports):
+            root = self.generate(g, imports)
+            files = {p.name: p.read_bytes() for p in (root / "model").iterdir()}
+            return files, self.compare(root, x)
+
+        baseline = artifacts(IMPORTS)
+        for imports in (IMPORTS + UNUSED, (IMPORTS + UNUSED)[::-1], UNUSED[::2] + IMPORTS,
+                        (IMPORTS[1], UNUSED[1], IMPORTS[0])):
+            with self.subTest(imports=imports):
+                self.assertEqual(artifacts(imports), baseline)
+
+    def test_unused_constraints(self):
+        default, ms = IMPORTS
+        for domain, version in UNUSED:
+            with self.subTest(domain=domain):
+                item = (domain, version)
+                self.generate(graph(), IMPORTS + (item, item), reject=True)
+                self.generate(graph(), IMPORTS + ((domain, version + 1),), reject=True)
+                self.generate(graph(domain="", op="Relu"), (default, item), reject=True)
+                self.generate(graph(domain="", op="Relu"), (default, ms, item), reject=True)
+                g = fused_graph()
+                g.node[2].domain = domain
+                self.generate(g, IMPORTS + UNUSED, reject=True)
+        self.generate(graph(), IMPORTS + UNUSED + (("custom", 1),), reject=True)
