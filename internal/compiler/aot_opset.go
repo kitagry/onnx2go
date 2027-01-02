@@ -3,6 +3,14 @@ package compiler
 func aotOpset(m *Model) int64 {
 	var version int64
 	var microsoft bool
+	unused := map[string]int64{
+		"ai.onnx.ml":                 5,
+		"ai.onnx.training":           1,
+		"ai.onnx.preview.training":   1,
+		"com.microsoft.experimental": 1,
+		"com.microsoft.nchwc":        1,
+		"org.pytorch.aten":           1,
+	}
 	for _, set := range m.Sets {
 		switch set.Domain {
 		case "":
@@ -12,7 +20,9 @@ func aotOpset(m *Model) int64 {
 			check(!microsoft && set.Version == 1, "invalid com.microsoft opset")
 			microsoft = true
 		default:
-			panic(invalid("unsupported opset domain"))
+			version, ok := unused[set.Domain]
+			check(ok && set.Version == version, "unsupported or duplicate opset domain %q", set.Domain)
+			delete(unused, set.Domain)
 		}
 	}
 	check(version == 11 || version == 14 || version == 17 || version == 18, "unsupported default opset %d", version)
@@ -36,5 +46,6 @@ func aotOpset(m *Model) int64 {
 		}
 	}
 	check(!microsoft || used, "unused com.microsoft opset")
+	check(len(m.Sets) == 1 || used, "unexpected additional opset imports")
 	return version
 }

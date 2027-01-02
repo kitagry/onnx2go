@@ -35,7 +35,7 @@ Use `net.Tensor` (FP32), `net.IntTensor` (INT64) or `net.BoolTensor` with `Shape
 
 The supported subset includes arithmetic and comparisons with broadcasting, MatMul (rank ≥2), Relu, Erf, Sin, Cos, Sqrt, last-axis Softmax and LayerNormalization, Shape, Gather (axis 0 or 1), Range (unit step), Cast, Where, Constant, ConstantOfShape, Concat, Split, Transpose, Squeeze, Unsqueeze, Expand, Reshape and single-axis unit-step Slice. Unsupported dynamic shapes fail at runtime. Erf and Softmax adapt [ONNX Runtime MLAS](https://github.com/microsoft/onnxruntime/tree/main/onnxruntime/core/mlas/lib) and include its [MIT license](internal/compiler/_runtime/LICENSE-onnxruntime).
 
-With default opset 14, an additional `com.microsoft` opset 1 import is supported only for `com.microsoft::FastGelu` with one FP32 input, one output and no attributes. Unused imports are rejected.
+With default opset 14, an additional `com.microsoft` opset 1 import is supported only for `com.microsoft::FastGelu` with one FP32 input, one output and no attributes. Graphs using this operator may also import `ai.onnx.ml` version 5 and version 1 of `ai.onnx.training`, `ai.onnx.preview.training`, `com.microsoft.experimental`, `com.microsoft.nchwc` and `org.pytorch.aten`. Duplicate imports and nodes from these six domains are rejected.
 
 For ONNX Runtime compatibility, default-domain opset 14 also accepts the nonstandard `SimplifiedLayerNormalization` operator. It requires a nonscalar FP32 input, an FP32 scale vector matching the last dimension, one output, explicit `axis=-1`, `stash_type=1` and a finite positive `epsilon`. It does not subtract the mean.
 
