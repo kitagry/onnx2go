@@ -34,6 +34,11 @@ class TestTiles(unittest.TestCase):
                             "--aot", "--output", root / "net"], check=True,
                            cwd=Path(__file__).resolve().parents[1])
             self.assertTrue((root / "net/product_amd64.go").is_file())
+            wide = (root / "net/product_amd64.go").read_text().split("func tiled64(", 1)[1]
+            block = wide.split("storeBlock(", 1)[0]
+            self.assertLess(block.index("w3 :="), block.index(".MulAdd("))
+            self.assertEqual([line.strip().split()[0] for line in block.splitlines() if ".MulAdd(" in line],
+                             [f"a{row}_{col}" for row in range(3) for col in range(4)])
             code = (root / "net/model.go").read_text()
             self.assertEqual(code.count("pack(p.weights["), 4)
             self.assertEqual(code.count(":= packedProduct("), 4)
@@ -159,6 +164,26 @@ func TestPanelWidth(t *testing.T){
      if w.Data[j*k+l*width+c]!=float32(l*n+j+c+1){t.Fatal(n,j,l,c)}
     }
    }
+  }
+ }
+}
+func TestWideRows(t *testing.T){
+ const k,n=768,192
+ for _,m:=range []int{3,4,5,8}{
+  x,w:=allocate[float32]([]int{m,k}),allocate[float32]([]int{k,n})
+  for i:=range m{
+   row:=x.Data[i*k:]
+   row[0],row[254],row[255],row[256],row[512]=1,2,4,8,float32(i+1)
+  }
+  for j:=range n{
+   for _,l:=range []int{0,254,255,256,512}{w.Data[l*n+j]=float32(j+1)}
+  }
+  pack(w)
+  y:=make([]float32,m*n)
+  for i:=range y{y[i]=123}
+  tiled(x.Data,w.Data,y,m,k,n)
+  for i,v:=range y{
+   if v!=float32((16+i/n)*(1+i%n)){t.Fatal(m,i,v)}
   }
  }
 }
