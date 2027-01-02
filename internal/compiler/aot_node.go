@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-func (a *aotGenerator) node(i int, n *Node) {
+func (a *aotGenerator) node(i int, n *Node, shapeOutputs map[string]bool) {
 	if n.Op == "LayerNormalization" && len(n.Out) <= 3 {
 		for len(n.Out) > 1 && n.Out[len(n.Out)-1] == "" {
 			n.Out = n.Out[:len(n.Out)-1]
@@ -207,6 +207,9 @@ func (a *aotGenerator) node(i int, n *Node) {
 	case "Shape":
 		arity(1)
 		k = 7
+		if inputs[0].shape != nil {
+			shape = []int{len(inputs[0].shape)}
+		}
 	case "Cast":
 		arity(1)
 		target := integer("to", 0)
@@ -216,7 +219,20 @@ func (a *aotGenerator) node(i int, n *Node) {
 		k = int32(target)
 	case "Gather":
 		types(k, 7)
-		check(integer("axis", 0) == 0, "unsupported Gather axis")
+		axis := integer("axis", 0)
+		check(axis == 0 || axis == 1, "unsupported Gather axis")
+		if axis == 1 {
+			check(!shapeOutputs[n.In[0]], "Gather rank")
+			op = "gatherAxisOne"
+			fn = op
+			x, ids := inputs[0].shape, inputs[1].shape
+			if x != nil {
+				check(len(x) >= 2, "Gather rank")
+				if ids != nil {
+					shape = slices.Concat(x[:1], ids, x[2:])
+				}
+			}
+		}
 	case "Range":
 		types(7, 7, 7)
 		op = "sequence"

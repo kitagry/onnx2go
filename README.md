@@ -33,7 +33,7 @@ Use `onnx2go generate model.onnx --output ./net --aot` for graphs in dependency 
 
 Use `net.Tensor` (FP32), `net.IntTensor` (INT64) or `net.BoolTensor` with `Shape []int` and row-major `Data`. Named dimensions must match. Empty dimensions are unsupported. Temporary tensors are limited to 2^30 elements or the platform allocation bound, whichever is smaller.
 
-The supported subset includes arithmetic and comparisons with broadcasting, MatMul (rank ≥2), Relu, Erf, Sin, Cos, Sqrt, last-axis Softmax and LayerNormalization, Shape, Gather (axis 0), Range (unit step), Cast, Where, Constant, ConstantOfShape, Concat, Split, Transpose, Squeeze, Unsqueeze, Expand, Reshape and single-axis unit-step Slice. Unsupported dynamic shapes fail at runtime. Erf and Softmax adapt [ONNX Runtime MLAS](https://github.com/microsoft/onnxruntime/tree/main/onnxruntime/core/mlas/lib) and include its [MIT license](internal/compiler/_runtime/LICENSE-onnxruntime).
+The supported subset includes arithmetic and comparisons with broadcasting, MatMul (rank ≥2), Relu, Erf, Sin, Cos, Sqrt, last-axis Softmax and LayerNormalization, Shape, Gather (axis 0 or 1), Range (unit step), Cast, Where, Constant, ConstantOfShape, Concat, Split, Transpose, Squeeze, Unsqueeze, Expand, Reshape and single-axis unit-step Slice. Unsupported dynamic shapes fail at runtime. Erf and Softmax adapt [ONNX Runtime MLAS](https://github.com/microsoft/onnxruntime/tree/main/onnxruntime/core/mlas/lib) and include its [MIT license](internal/compiler/_runtime/LICENSE-onnxruntime).
 
 Flatten supports FP32 inputs with axis 1. BatchNormalization supports inference on FP32 matrices with one vector per parameter, positive epsilon and a single output.
 

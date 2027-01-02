@@ -267,11 +267,15 @@ func (a *aotGenerator) generate(g *Graph, version int64, opts aotOptions) {
 func (a *aotGenerator) emit(g *Graph, outputs []string, fused map[*Node]bool) {
 	c := &a.code
 	releases := bufferReleases(g)
+	shapeOutputs := map[string]bool{}
 	for i, n := range g.Nodes {
 		if fused[n] {
 			a.emitLayerNorm(i, n)
 		} else {
-			a.node(i, n)
+			a.node(i, n, shapeOutputs)
+			if n.Op == "Shape" {
+				shapeOutputs[n.Out[0]] = true
+			}
 		}
 		for _, name := range releases[i] {
 			v := a.lookup(name)
