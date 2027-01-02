@@ -45,6 +45,8 @@ Reshape with `allowzero=1` requires a constant shape vector with positive dimens
 
 Gemm supports FP32 inputs of shapes `[M,K]`, `[N,K]`, and `[N]` with `transA=0`, `transB=1`, and `alpha=beta=1`.
 
+Opset 14 supports NonZero on BOOL matrices with at least one true element and GatherND on INT64 matrices with INT64 index pairs of shape `[N,2]` and `batch_dims=0`.
+
 Opset 14 supports inclusive forward CumSum on nonempty INT64 vectors with a scalar INT64 axis of 0 or -1. A private scalar INT32 Constant used only as a CumSum axis is also accepted. Run rejects intermediate overflow.
 
 Opsets 14, 17 and 18 support INT64 ReduceSum with an explicit one-element last-axis vector and `noop_with_empty_axes=0` (the default). Run rejects any intermediate sum outside the INT64 range in input order.
