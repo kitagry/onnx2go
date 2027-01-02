@@ -46,7 +46,7 @@ func generateAOT(raw []byte, dir string, override *string, opts aotOptions) (err
 	g := m.Graph
 	check(g != nil && len(g.Sparse) == 0 && len(m.Functions) == 0 && len(g.Outputs) > 0, "expected a dense graph with outputs")
 	a := aotGenerator{opset: aotOpset(m), values: map[string]aotValue{}, symbols: map[string]int{}, sources: map[string]bool{"base": true}}
-	a.generate(g, m.Sets[0].Version, opts)
+	a.generate(g, opts)
 	files := map[string][]byte{"weights.bin": a.data}
 	if root == "" {
 		files["go.mod"] = []byte("module model\n\ngo 1.27.0\n")
@@ -230,7 +230,7 @@ func (a *aotGenerator) weights(g *Graph) {
 	}
 	fmt.Fprintf(c, "return p}\nconst floatCount=%d\n", floatCount)
 }
-func (a *aotGenerator) generate(g *Graph, version int64, opts aotOptions) {
+func (a *aotGenerator) generate(g *Graph, opts aotOptions) {
 	inputs := a.fields("Input", g.Inputs)
 	outputs := a.fields("Output", g.Outputs)
 	a.weights(g)
@@ -254,7 +254,7 @@ func (a *aotGenerator) generate(g *Graph, version int64, opts aotOptions) {
 	if opts.disableFusion {
 		return
 	}
-	final, fused := fuseLayerNorm(g, version)
+	final, fused := fuseLayerNorm(g, a.opset)
 	if len(fused) == 0 {
 		return
 	}

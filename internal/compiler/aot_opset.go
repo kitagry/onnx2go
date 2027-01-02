@@ -1,10 +1,29 @@
 package compiler
 
 func aotOpset(m *Model) int64 {
-	check(len(m.Sets) == 1 && m.Sets[0].Domain == "", "expected a single default opset")
-	version := m.Sets[0].Version
+	var version int64
+	var microsoft bool
+	for _, set := range m.Sets {
+		switch set.Domain {
+		case "":
+			check(version == 0 && set.Version > 0, "invalid default opset")
+			version = set.Version
+		case "com.microsoft":
+			check(!microsoft && set.Version == 1, "invalid com.microsoft opset")
+			microsoft = true
+		default:
+			panic(invalid("unsupported opset domain"))
+		}
+	}
 	check(version == 11 || version == 14 || version == 17 || version == 18, "unsupported default opset %d", version)
+	used := false
 	for i, n := range m.Graph.Nodes {
+		if n.Op == "FastGelu" {
+			check(version == 14 && microsoft && n.Domain == "com.microsoft", "unsupported FastGelu at node %d", i)
+			used = true
+			continue
+		}
+		check(n.Domain == "", "unsupported domain at node %d", i)
 		switch n.Op {
 		case "LayerNormalization":
 			check(version >= 17, "LayerNormalization requires opset 17 at node %d", i)
@@ -16,5 +35,6 @@ func aotOpset(m *Model) int64 {
 			check(version >= 13 || len(n.In) == 1, "expected one %s input at node %d", n.Op, i)
 		}
 	}
+	check(!microsoft || used, "unused com.microsoft opset")
 	return version
 }
