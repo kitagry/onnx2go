@@ -34,7 +34,7 @@ func (a *aotGenerator) node(i int, n *Node) {
 	var args []string
 	var inputs []aotValue
 	in := n.In
-	if (n.Op == "Squeeze" && len(in) == 2 || n.Op == "LayerNormalization" && len(in) == 3) && in[len(in)-1] == "" {
+	if ((n.Op == "Squeeze" || n.Op == "ReduceMean" && a.opset == 18) && len(in) == 2 || n.Op == "LayerNormalization" && len(in) == 3) && in[len(in)-1] == "" {
 		in = in[:len(in)-1]
 	}
 	if n.Op == "Slice" && len(in) <= 5 {
@@ -67,8 +67,13 @@ func (a *aotGenerator) node(i int, n *Node) {
 	}
 	check(n.Op != "", "empty operator")
 	op := strings.ToLower(n.Op[:1]) + n.Op[1:]
-	lastAxis := func() string {
-		d := integer("axis", -1)
+	axesAttr := func() string {
+		axes := attr("axes", 7).Ints
+		check(len(axes) > 0, "empty %s axes", n.Op)
+		return fmt.Sprintf("IntTensor{Shape:[]int{%d},Data:%#v}", len(axes), axes)
+	}
+	lastAxis := func(fallback int64) string {
+		d := integer("axis", fallback)
 		shape = inputs[0].shape
 		check(shape == nil || len(shape) > 0 && (d == -1 || d == int64(len(shape)-1)), "expected last axis at node %d", i)
 		return fmt.Sprint(d)
@@ -156,9 +161,13 @@ func (a *aotGenerator) node(i int, n *Node) {
 		a.sources["broadcast"] = true
 	case "Reshape":
 		types(k, 7)
-		check(integer("allowzero", 0) == 0, "unsupported Reshape allowzero")
+		if a.opset >= 14 {
+			check(integer("allowzero", 0) == 0, "unsupported Reshape allowzero")
+		}
 	case "Unsqueeze", "Squeeze":
-		if n.Op == "Squeeze" && len(inputs) == 1 {
+		if a.opset == 11 && (n.Op == "Unsqueeze" || attrs["axes"] != nil) {
+			args = append(args, axesAttr())
+		} else if n.Op == "Squeeze" && len(inputs) == 1 {
 			args = append(args, "IntTensor{}")
 		} else {
 			types(k, 7)
@@ -192,7 +201,37 @@ func (a *aotGenerator) node(i int, n *Node) {
 		arity(1)
 	case "Softmax":
 		types(1)
-		args = append(args, lastAxis())
+		axis := int64(-1)
+		if a.opset == 11 {
+			axis = 1
+		}
+		args = append(args, lastAxis(axis))
+	case "Pow":
+		types(1, 1)
+		shape = broadcastShape(inputs[0].shape, inputs[1].shape)
+		a.sources["binary"] = true
+		a.sources["broadcast"] = true
+	case "ReduceMean":
+		noop := int64(0)
+		if a.opset == 18 {
+			noop = integer("noop_with_empty_axes", 0)
+			if len(inputs) == 1 {
+				args = append(args, "IntTensor{Shape:[]int{0}}")
+			} else {
+				types(1, 7)
+			}
+		} else {
+			arity(1)
+			if attrs["axes"] == nil {
+				args = append(args, "IntTensor{Shape:[]int{0}}")
+			} else {
+				args = append(args, axesAttr())
+			}
+		}
+		keep := integer("keepdims", 1)
+		check(kind(0) == 1 && (keep == 0 || keep == 1) && (noop == 0 || noop == 1), "unsupported ReduceMean type or attributes")
+		args = append(args, fmt.Sprint(keep == 1), fmt.Sprint(noop == 1))
+		a.sources["axis"] = true
 	case "LayerNormalization":
 		check(integer("stash_type", 1) == 1, "unsupported LayerNormalization stash_type")
 		a.sources["broadcast"] = true
@@ -202,7 +241,7 @@ func (a *aotGenerator) node(i int, n *Node) {
 		} else {
 			types(1, 1, 1)
 		}
-		args = append(args, lastAxis())
+		args = append(args, lastAxis(-1))
 		eps := float32(1e-5)
 		if attrs["epsilon"] != nil {
 			eps = attr("epsilon", 1).F
