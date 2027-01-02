@@ -86,6 +86,7 @@ func generateAOT(raw []byte, dir string, override *string, opts aotOptions) (err
 			a.sources[op+"Order_default"] = true
 		}
 	}
+	a.sources["finite_arm64"] = true
 	if a.sources["erf"] {
 		a.sources["erf_arm64"] = true
 	}
