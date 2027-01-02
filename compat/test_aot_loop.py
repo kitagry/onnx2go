@@ -317,3 +317,163 @@ func TestRetry(t *testing.T) {
                 np.testing.assert_array_equal(ref, expected)
                 actual, = self.run_model(root, *args)
                 np.testing.assert_array_equal(actual, expected)
+
+
+def selection():
+    g = graph()
+    del g.input[3]
+    g.input.extend([h.make_tensor_value_info("tokens", 7, ["batch", "seq"]),
+                    h.make_tensor_value_info("valid", 9, ["batch", "seq"])])
+    for n in reversed([
+        h.make_node("NonZero", ["valid"], ["coords"]),
+        h.make_node("Transpose", ["coords"], ["pairs"], perm=[1, 0]),
+        h.make_node("GatherND", ["tokens", "pairs"], ["ids"]),
+        h.make_node("Shape", ["ids"], ["length"]),
+    ]):
+        g.node.insert(0, n)
+    g.output.append(h.make_tensor_value_info("length", 7, [1]))
+    return g
+
+
+class TestSelectedIDs(unittest.TestCase):
+    setUpClass = classmethod(graphs.TestFastGelu.setUpClass.__func__)
+    generate = TestLoop.generate
+    build = TestLoop.build
+    run_model = TestLoop.run_model
+
+    def inputs(self, mask):
+        valid = np.array(mask, dtype=bool)
+        stops = np.cumsum(valid.sum(axis=1), dtype=np.int64)
+        starts = np.concatenate(([0], stops[:-1]))
+        tokens = np.arange(valid.size, dtype=np.int64).reshape(valid.shape) % 4
+        return [np.array(len(valid)), starts, stops, np.arange(12, dtype=np.float32).reshape(4, 3), tokens, valid]
+
+    def test_selected(self):
+        root = self.build(selection())
+        session = ort.InferenceSession(str(root / "input.onnx"), providers=["CPUExecutionProvider"])
+        for mask in [[[0, 0]], [[0, 0]]*3, [[1, 0, 1], [0, 0, 0], [0, 1, 0]], [[1, 1], [1, 0]]]:
+            with self.subTest(mask=mask):
+                args = self.inputs(mask)
+                expected = np.zeros((len(mask), 3), np.float32)
+                for i, row in enumerate(args[4]):
+                    selected = row[args[5][i]]
+                    if selected.size:
+                        expected[i] = args[3][selected].mean(axis=0)
+                ref, length = session.run(None, {v.name: a for v, a in zip(session.get_inputs(), args, strict=True)})
+                np.testing.assert_array_equal(ref, expected)
+                np.testing.assert_array_equal(length, [args[5].sum()])
+                y, count = self.run_model(root, *args)
+                np.testing.assert_array_equal(y, expected)
+                np.testing.assert_array_equal(count, length)
+
+    def test_private(self):
+        for name, shape in [("coords", [2, "n"]), ("pairs", ["n", 2]), ("ids", ["n"])]:
+            for public in (False, True):
+                g = selection()
+                if public:
+                    g.output.append(h.make_tensor_value_info(name, 7, shape))
+                else:
+                    g.node.append(h.make_node("Shape", [name], ["extra"]))
+                    g.output.append(h.make_tensor_value_info("extra", 7, [len(shape)]))
+                self.assertIn("NonZero", self.run_model(self.build(g), *self.inputs([[0]]), reject=True))
+
+    def test_other_uses(self):
+        for mode in ("repeat", "no shape", "default", "identity", "other loop"):
+            g = selection()
+            if mode == "repeat":
+                g.node[-1].attribute[0].g.node[0].input[0] = "ids"
+            elif mode == "no shape":
+                del g.node[3]
+                del g.output[1]
+            elif mode == "other loop":
+                g.node.append(g.node[-1])
+                g.node[-1].output[0] = "second"
+                g.output.append(h.make_tensor_value_info("second", 1, ["batch", "width"]))
+            elif mode == "default":
+                del g.node[1].attribute[:]
+            else:
+                g.node[1].attribute[0].ints[:] = [0, 1]
+            self.assertIn("NonZero", self.run_model(self.build(g), *self.inputs([[0]]), reject=True))
+
+    def test_malformed(self):
+        for i in range(4):
+            for mutate in ("arity", "attr", "output"):
+                g = selection()
+                n = g.node[i]
+                if mutate == "arity":
+                    n.input.pop()
+                elif mutate == "attr":
+                    n.attribute.append(h.make_attribute("unexpected", 0))
+                else:
+                    n.output.pop()
+                self.generate(g, (("", 14),), True)
+
+    def test_dynamic_rank(self):
+        for i, name, kind in [(0, "valid", 9), (2, "tokens", 7)]:
+            g = selection()
+            v = next(v for v in g.input if v.name == name)
+            v.CopyFrom(h.make_tensor_value_info(name, kind, [1]))
+            g.node[i].input[0] = "dynamic"
+            g.node.insert(0, h.make_node("Cast", [name], ["dynamic"], to=kind))
+            args = self.inputs([[0]])
+            j = -1 if kind == 9 else -2
+            args[j] = args[j].flatten()
+            self.assertIn("matrix", self.run_model(self.build(g), *args, reject=True))
+
+    def test_bounds(self):
+        root = self.build(selection())
+        for mask in [[[]], [[0]]]:
+            args = self.inputs(mask)
+            args[0] = np.array(0 if mask[0] else 1)
+            self.run_model(root, *args, reject=True)
+        for lo, hi in ((0, 1), (1, 1), (-1, -1)):
+            args = self.inputs([[0]])
+            args[1][0], args[2][0] = lo, hi
+            self.assertIn("interval", self.run_model(root, *args, reject=True))
+
+    def test_fused_selection(self):
+        g = selection()
+        norm = graphs.fused_graph()
+        g.initializer.extend(norm.initializer)
+        for n in reversed(norm.node[1:]):
+            if n.input[0] == "a":
+                n.input[0] = "table"
+            g.node.insert(0, n)
+        g.node[-1].attribute[0].g.node[7].input[0] = "y"
+        root = self.build(g)
+        self.assertTrue((root / "model/fusedLayerNorm.go").exists())
+        y, length = self.run_model(root, *self.inputs([[0]]))
+        np.testing.assert_array_equal(y, np.zeros((1, 3)))
+        np.testing.assert_array_equal(length, [0])
+
+    def test_retention(self):
+        g = selection()
+        g.node[2].attribute.append(h.make_attribute("batch_dims", 0))
+        root = self.build(g)
+        (root / "model/retain_test.go").write_text(r'''package model
+import ("context"; "testing"; "slices")
+type cancel struct { context.Context; left int }
+func (c *cancel) Err() error {
+    c.left--
+    if c.left<=0 {return context.Canceled}
+    return nil
+}
+func TestRetain(t *testing.T) {
+    p,err:=Load("weights.bin")
+    if err!=nil {t.Fatal(err)}
+    z:=IntTensor{[]int{3},[]int64{0,0,0}}
+    x:=Input{Trip:IntTensor{Data:[]int64{3}},Starts:z,Ends:z,
+        Table:Tensor{[]int{1,1},[]float32{3}},Tokens:IntTensor{[]int{3,1},[]int64{0,0,0}},
+        Valid:BoolTensor{[]int{3,1},[]bool{false,false,false}}}
+    a,err:=p.Run(t.Context(),x)
+    if err!=nil {t.Fatal(err)}
+    if y,err:=p.Run(&cancel{t.Context(),15},x);err!=context.Canceled||y.Out.Data!=nil {t.Fatal(err)}
+    x.Valid.Data[2]=true
+    x.Ends=IntTensor{[]int{3},[]int64{0,0,1}}
+    b,err:=p.Run(t.Context(),x)
+    if err!=nil||!slices.Equal(b.Out.Data,[]float32{0,0,3})||b.Length.Data[0]!=1{t.Fatal(err)}
+    b.Out.Data[0]=4
+    if !slices.Equal(a.Out.Data,[]float32{0,0,0})||a.Length.Data[0]!=0||x.Table.Data[0]!=3 {t.Fatal("alias")}
+}
+''')
+        subprocess.run(["go", "test", "./model"], cwd=root, check=True)

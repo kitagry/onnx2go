@@ -138,7 +138,7 @@ func matchRowLoop(n *Node, outer map[string]bool, constants map[string]*Tensor) 
 	return p
 }
 
-func (a *aotGenerator) emitRowLoop(i int, n *Node, p rowLoop) {
+func (a *aotGenerator) emitRowLoop(i int, n *Node, p rowLoop, allowEmpty bool) {
 	input := func(k string, kind int32, rank int) aotValue {
 		v := a.lookup(k)
 		check(v.kind == kind && (v.shape == nil || len(v.shape) == rank), "invalid Loop input %q", k)
@@ -158,7 +158,7 @@ func (a *aotGenerator) emitRowLoop(i int, n *Node, p rowLoop) {
 	}
 	a.sources["loopRows"] = true
 	name := fmt.Sprintf("v%d", i)
-	fmt.Fprintf(&a.code, "%s,err:=loopRows(ctx,%s,%s,%s,%s,%s,%d,%#v,dims);if err!=nil{return Output{},err}\n", name, trip.expr, starts.expr, ends.expr, ids.expr, table.expr, width, scan)
+	fmt.Fprintf(&a.code, "%s,err:=loopRows(ctx,%s,%s,%s,%s,%s,%d,%#v,dims,%t);if err!=nil{return Output{},err}\n", name, trip.expr, starts.expr, ends.expr, ids.expr, table.expr, width, scan, allowEmpty)
 	fmt.Fprintf(&a.code, "if err:=validate(%s,[]int{%s.Shape[0],%d},dims);err!=nil{return Output{},err}\n", name, name, width)
 	for j, d := range scan {
 		if d < 0 {
@@ -166,4 +166,58 @@ func (a *aotGenerator) emitRowLoop(i int, n *Node, p rowLoop) {
 		}
 	}
 	a.define(n.Out[0], aotValue{name, 1, []int{0, width}})
+}
+
+func selectedIDs(g *Graph, loops map[*Node]rowLoop, calls map[*Node]string) map[*Node]bool {
+	if len(loops) == 0 {
+		return nil
+	}
+	uses := map[string]int{}
+	producers := map[string]*Node{}
+	shaped := map[string]bool{}
+	for _, v := range g.Outputs {
+		uses[v.Name]++
+	}
+	for _, n := range g.Nodes {
+		for _, key := range n.In {
+			uses[key]++
+		}
+		if len(n.Out) != 1 || n.Out[0] == "" || n.Domain != "" {
+			continue
+		}
+		producers[n.Out[0]] = n
+		if n.Op == "Shape" && len(n.In) == 1 && len(n.Attr) == 0 {
+			shaped[n.In[0]] = true
+		}
+	}
+	selected := map[*Node]bool{}
+	for _, n := range g.Nodes {
+		p, ok := loops[n]
+		if !ok || uses[p.ids] != 2 || !shaped[p.ids] {
+			continue
+		}
+		gather := producers[p.ids]
+		if gather == nil || gather.Op != "GatherND" || len(gather.In) != 2 || uses[gather.In[1]] != 1 {
+			continue
+		}
+		if len(gather.Attr) != 0 && !reflect.DeepEqual(gather.Attr, []*Attribute{{Name: "batch_dims", Kind: 2}}) {
+			continue
+		}
+		trans := producers[gather.In[1]]
+		if trans == nil || trans.Op != "Transpose" || len(trans.In) != 1 || uses[trans.In[0]] != 1 {
+			continue
+		}
+		if !reflect.DeepEqual(trans.Attr, []*Attribute{{Name: "perm", Kind: 7, Ints: []int64{1, 0}}}) {
+			continue
+		}
+		nz := producers[trans.In[0]]
+		if nz == nil || nz.Op != "NonZero" || len(nz.In) != 1 || len(nz.Attr) != 0 {
+			continue
+		}
+		calls[nz] = "loopNonZero"
+		calls[trans] = "loopTranspose"
+		calls[gather] = "loopGatherND"
+		selected[n] = true
+	}
+	return selected
 }
