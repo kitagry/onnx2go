@@ -35,6 +35,8 @@ Use `net.Tensor` (FP32), `net.IntTensor` (INT64) or `net.BoolTensor` with `Shape
 
 The supported subset includes arithmetic and comparisons with broadcasting, MatMul (rank ≥2), Relu, Erf, Sin, Cos, Sqrt, last-axis Softmax and LayerNormalization, Shape, Gather (axis 0), Range (unit step), Cast, Where, Constant, ConstantOfShape, Concat, Split, Transpose, Squeeze, Unsqueeze, Expand, Reshape and single-axis unit-step Slice. Unsupported dynamic shapes fail at runtime. Erf and Softmax adapt [ONNX Runtime MLAS](https://github.com/microsoft/onnxruntime/tree/main/onnxruntime/core/mlas/lib) and include its [MIT license](internal/compiler/_runtime/LICENSE-onnxruntime).
 
+Gemm supports FP32 inputs of shapes `[M,K]`, `[N,K]`, and `[N]` with `transA=0`, `transB=1`, and `alpha=beta=1`.
+
 Pow supports two FP32 inputs with broadcasting. ReduceMean supports FP32 data with a single last axis or omitted axes. Omitted axes reduce all dimensions unless opset 18 sets `noop_with_empty_axes=1`. Opset 11 Softmax defaults to axis 1 and requires the last axis. Opset 11 excludes Split and LessOrEqual. LayerNormalization requires opset 17 or 18.
 
 MatMul sums FP32 products in blocks of 256. Cancellation can lose small terms. For example, the dot product of 255 zeros followed by `[1e10, -1e10, 1]` with 258 ones returned 0 in both Go and ONNX Runtime 1.32.0 on the tested amd64 CPU. The exact sum is 1. Other kernels can round differently.

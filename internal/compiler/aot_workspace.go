@@ -2,7 +2,7 @@ package compiler
 
 func usesWorkspace(op string) bool {
 	switch op {
-	case "Pow", "ReduceMean", "Add", "Mul", "Div", "MatMul", "Neg", "Erf", "LayerNormalization", "Transpose", "Softmax", "Split", "Concat", "Slice":
+	case "Pow", "ReduceMean", "Add", "Mul", "Div", "MatMul", "Gemm", "Neg", "Erf", "LayerNormalization", "Transpose", "Softmax", "Split", "Concat", "Slice":
 		return true
 	}
 	return false

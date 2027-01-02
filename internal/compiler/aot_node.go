@@ -86,6 +86,28 @@ func (a *aotGenerator) node(i int, n *Node) {
 		check(ok && len(attrs) == 0, "invalid Constant")
 		a.define(n.Out[0], x)
 		return
+	case "Gemm":
+		types(1, 1, 1)
+		check(integer("transA", 0) == 0 && integer("transB", 0) == 1, "unsupported Gemm transpose at node %d", i)
+		for _, key := range []string{"alpha", "beta"} {
+			check(attrs[key] == nil || attr(key, 1).F == 1, "unsupported Gemm %s at node %d", key, i)
+		}
+		x, w, b := inputs[0].shape, inputs[1].shape, inputs[2].shape
+		check((x == nil || len(x) == 2) && (w == nil || len(w) == 2) && (b == nil || len(b) == 1), "Gemm rank at node %d", i)
+		shape = []int{0, 0}
+		if x != nil {
+			shape[0] = x[0]
+		}
+		if w != nil {
+			check(x == nil || x[1] <= 0 || w[1] <= 0 || x[1] == w[1], "Gemm inner dimension at node %d", i)
+			shape[1] = w[0]
+		}
+		if b != nil {
+			check(shape[1] <= 0 || b[0] <= 0 || shape[1] == b[0], "Gemm bias dimension at node %d", i)
+			if shape[1] <= 0 {
+				shape[1] = b[0]
+			}
+		}
 	case "MatMul":
 		a.sources["row_amd64"] = true
 		a.sources["row_default"] = true
