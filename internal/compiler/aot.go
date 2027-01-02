@@ -268,6 +268,7 @@ func (a *aotGenerator) weights(g *Graph) {
 	for _, t := range g.Weights {
 		if a.packed[t.Name] {
 			a.sources["product_amd64"] = true
+			a.sources["product_arm64"] = true
 			a.sources["product_default"] = true
 			fmt.Fprintf(c, "pack(%s)\n", a.constants[t].expr)
 		}
