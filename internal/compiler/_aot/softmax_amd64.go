@@ -5,6 +5,7 @@ package model
 import (
 	"math"
 	"simd/archsimd"
+	"slices"
 )
 
 func softExp(x archsimd.Float32x8) archsimd.Float32x8 {
@@ -44,4 +45,53 @@ func softmaxBlocks(x, y []float32, peak float32, sum *[16]float32) int {
 	}
 	totals.StoreArray(sum)
 	return i
+}
+
+func shortSoftmax(x, y []float32, n int) bool {
+	for i := 0; i < len(x); i += n {
+		row := x[i : i+n]
+		peak := slices.Max(row)
+		if math.Float32bits(peak)&0x7f800000 == 0x7f800000 {
+			return false
+		}
+		for j, v := range row {
+			y[i+j] = v - peak
+		}
+	}
+
+	v := archsimd.BroadcastFloat32x8
+	i := 0
+	for ; i+8 <= len(y); i += 8 {
+		d := archsimd.LoadFloat32x8(y[i:])
+		mask := d.Less(v(-87)).ToBits()
+		e := softExp(d.Max(v(-87)))
+		if mask == 0 {
+			e.Store(y[i:])
+			continue
+		}
+		var saved [8]float32
+		d.StoreArray(&saved)
+		e.Store(y[i:])
+		for k, r := range saved {
+			if r < -87 {
+				y[i+k] = float32(math.Exp(float64(r)))
+			}
+		}
+	}
+	for ; i < len(y); i++ {
+		y[i] = exponential(y[i], [4]float32{0x1.694p-10, 0x1.125edcp-7, 0x1.555b5ap-5, 0x1.555450p-3})
+	}
+
+	for i := 0; i < len(y); i += n {
+		var sums [16]float32
+		row := y[i : i+n]
+		for j, u := range row {
+			sums[j%16] += u
+		}
+		total := softmaxSum(&sums)
+		for j := range row {
+			row[j] *= 1 / total
+		}
+	}
+	return true
 }
