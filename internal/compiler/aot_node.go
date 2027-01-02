@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-func (a *aotGenerator) node(i int, n *Node, shapeOutputs map[string]bool) {
+func (a *aotGenerator) node(i int, n *Node, shapeOutputs map[string]bool, prefix string) {
 	if n.Op == "LayerNormalization" && len(n.Out) <= 3 {
 		for len(n.Out) > 1 && n.Out[len(n.Out)-1] == "" {
 			n.Out = n.Out[:len(n.Out)-1]
@@ -469,6 +469,10 @@ func (a *aotGenerator) node(i int, n *Node, shapeOutputs map[string]bool) {
 	}
 	check(len(attrs) == 0, "unsupported %s attributes", n.Op)
 	a.sources[op] = true
+	if prefix != "" {
+		a.sources["prefix"] = true
+		fn = prefix
+	}
 	if n.Op == "Split" || n.Op == "Slice" || n.Op == "Concat" {
 		pool := "nil"
 		if a.sources["release"] && k == 1 {
