@@ -168,8 +168,14 @@ func tensorName(k int32) string {
 	panic(invalid(fmt.Sprintf("unsupported tensor type %d", k)))
 }
 
+func scalarInt32Data(t *Tensor) bool {
+	return len(t.Dims) == 0 && t.Location == 0 && len(t.External) == 0 &&
+		len(t.Floats) == 0 && len(t.Ints) == 0 &&
+		len(t.Strings) == 0 && len(t.Doubles) == 0 && len(t.Uints) == 0
+}
+
 func boolConstant(t *Tensor) aotValue {
-	check(len(t.Dims) == 0 && t.Location == 0 && len(t.External) == 0 && len(t.Floats) == 0 && len(t.Ints) == 0, "invalid BOOL constant")
+	check(scalarInt32Data(t), "invalid BOOL constant")
 	var bit int32
 	switch {
 	case len(t.Raw) == 1 && len(t.Int32s) == 0:

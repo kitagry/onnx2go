@@ -36,7 +36,7 @@ func cumSumAxes(g *Graph) *Graph {
 		if attr.Name != "value" || attr.Kind != 4 || t == nil || t.Kind != 6 {
 			continue
 		}
-		check(len(t.Dims) == 0 && t.Location == 0 && len(t.External) == 0 && len(t.Floats) == 0 && len(t.Ints) == 0, "invalid CumSum axis constant")
+		check(scalarInt32Data(t), "invalid CumSum axis constant")
 		var axis int32
 		switch {
 		case len(t.Raw) == 4 && len(t.Int32s) == 0:

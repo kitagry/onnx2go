@@ -129,3 +129,11 @@ func TestFlag(t *testing.T) {
                 else:
                     t.external_data.add(key="location", value="other")
                 self.build([n], outputs, reject=True)
+
+    def test_mixed_data(self):
+        for raw in (False, True):
+            for field, item in (("string_data", b""), ("double_data", 0.0), ("uint64_data", 0)):
+                with self.subTest(raw=raw, field=field):
+                    n = constant(1, raw)
+                    getattr(n.attribute[0].t, field).append(item)
+                    self.build([n], [value("flag", 9, [])], reject=True)
