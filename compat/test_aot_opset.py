@@ -236,3 +236,49 @@ func main(){
                          h.make_node("Pow", args, ["y"])]
                 graph = h.make_graph(nodes, "power", [x], [y], [scale])
                 self.generate([h.make_opsetid("", 18)], True, graph, check)
+
+    def test_static_reductions(self):
+        x = h.make_tensor_value_info("x", 1, [2, 3])
+        y = h.make_tensor_value_info("y", 1, [2, 1])
+        for version, source in [(11, "attr"), (14, "attr"), (18, "init"), (18, "node")]:
+            for axes in ([1], [-1], [0], [-2], [2], [-3], [0, 1]):
+                with self.subTest(version=version, source=source, axes=axes):
+                    nodes, weights, inputs, attrs = [], [], ["x"], {}
+                    if source == "attr":
+                        attrs["axes"] = axes
+                    else:
+                        inputs.append("a")
+                        t = onnx.numpy_helper.from_array(np.array(axes, np.int64), "a")
+                        if source == "init":
+                            weights.append(t)
+                        else:
+                            nodes.append(h.make_node("Constant", [], ["a"], value=t))
+                    nodes.append(h.make_node("ReduceMean", inputs, ["y"], **attrs))
+                    graph = h.make_graph(nodes, "reduce", [x], [y], weights)
+                    self.generate([h.make_opsetid("", version)], axes in ([1], [-1]), graph)
+
+    def test_dynamic_reduction(self):
+        def run(root, model):
+            (root / "main.go").write_text('''package main
+import ("context"; "example.org/client/net")
+func main(){
+ p,err:=net.Load("net/weights.bin");if err!=nil{panic(err)}
+ x:=net.Tensor{Shape:[]int{2,3},Data:[]float32{1,2,3,4,5,6}}
+ for _,axis:=range []int64{0,-2,1,-1,2,-3}{
+  a:=net.IntTensor{Shape:[]int{1},Data:[]int64{axis}}
+  y,err:=p.Run(context.Background(),net.Input{X:x,A:a})
+  if axis==1||axis == -1{
+   if err!=nil||y.Y.Data[0]!=2||y.Y.Data[1]!=5{panic("last axis")}
+  }else if err==nil{panic("unsupported axis")}
+ }
+}
+''')
+            subprocess.run(["go", "run", "."], cwd=root, check=True)
+
+        x = h.make_tensor_value_info("x", 1, [2, 3])
+        a = h.make_tensor_value_info("a", 7, [1])
+        y = h.make_tensor_value_info("y", 1, ["m", "n"])
+        nodes = [h.make_node("Transpose", ["x"], ["u"], perm=[0, 1]),
+                 h.make_node("ReduceMean", ["u", "a"], ["y"])]
+        graph = h.make_graph(nodes, "dynamic", [x, a], [y])
+        self.generate([h.make_opsetid("", 18)], True, graph, run)

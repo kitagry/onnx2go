@@ -212,6 +212,10 @@ func (a *aotGenerator) node(i int, n *Node) {
 		a.sources["binary"] = true
 		a.sources["broadcast"] = true
 	case "ReduceMean":
+		checkAxis := func(axis int64) {
+			shape := inputs[0].shape
+			check(axis >= -1 && (shape == nil || len(shape) > 0 && (axis == -1 || axis == int64(len(shape)-1))), "expected last axis for ReduceMean at node %d", i)
+		}
 		noop := int64(0)
 		if a.opset == 18 {
 			noop = integer("noop_with_empty_axes", 0)
@@ -219,12 +223,23 @@ func (a *aotGenerator) node(i int, n *Node) {
 				args = append(args, "IntTensor{Shape:[]int{0}}")
 			} else {
 				types(1, 7)
+				dims := inputs[1].shape
+				check(dims == nil || len(dims) == 1 && (dims[0] < 0 || dims[0] == 1), "expected one ReduceMean axis at node %d", i)
+				for t, v := range a.constants {
+					if v.expr == inputs[1].expr {
+						checkAxis(t.integer(0))
+						break
+					}
+				}
 			}
 		} else {
 			arity(1)
 			if attrs["axes"] == nil {
 				args = append(args, "IntTensor{Shape:[]int{0}}")
 			} else {
+				axes := attrs["axes"].Ints
+				check(len(axes) == 1, "expected one ReduceMean axis at node %d", i)
+				checkAxis(axes[0])
 				args = append(args, axesAttr())
 			}
 		}
