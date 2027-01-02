@@ -41,3 +41,31 @@ func rowProduct(a, b, p []float32) {
 		v.StorePart(p[j:])
 	}
 }
+
+func storeTile(y []float32, a, b, c, d archsimd.Float32x4, first bool) {
+	dst := (*[16]float32)(y)
+	var z archsimd.Float32x4
+	p, q, r, s := z, z, z, z
+	if !first {
+		p = archsimd.LoadFloat32x4(dst[:4])
+		q = archsimd.LoadFloat32x4(dst[4:8])
+		r = archsimd.LoadFloat32x4(dst[8:12])
+		s = archsimd.LoadFloat32x4(dst[12:])
+	}
+	p.Add(a).Store(dst[:4])
+	q.Add(b).Store(dst[4:8])
+	r.Add(c).Store(dst[8:12])
+	s.Add(d).Store(dst[12:])
+}
+
+// spread repeats each value of four rows across a vector. Broadcasting inside the tile would compete with its multiplications.
+func spread(dst *[256 * 16]float32, x []float32, k, depth int) {
+	a, b, c, d := x[:depth], x[k:][:depth], x[2*k:][:depth], x[3*k:][:depth]
+	for l := range depth {
+		lanes := (*[16]float32)(dst[l*16:])
+		archsimd.BroadcastFloat32x4(a[l]).Store(lanes[:4])
+		archsimd.BroadcastFloat32x4(b[l]).Store(lanes[4:8])
+		archsimd.BroadcastFloat32x4(c[l]).Store(lanes[8:12])
+		archsimd.BroadcastFloat32x4(d[l]).Store(lanes[12:])
+	}
+}

@@ -400,3 +400,96 @@ func TestFinite(t *testing.T){
  }
 }
 `
+
+func TestElementwiseDynamicMatMul(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "net")
+	g := elementModel(node("MatMul", "y", "x", "other"))
+	g.Inputs = append(g.Inputs, value("other", "D", "N"))
+	g.Outputs = []*Value{value("y", "B", "N")}
+	g.Weights = nil
+	elementCode(t, g, dir, aotOptions{})
+	if err := os.WriteFile(filepath.Join(dir, "dynamic_test.go"), []byte(dynamicCheck), 0600); err != nil {
+		t.Fatal(err)
+	}
+	testElements(t, dir)
+}
+
+const dynamicCheck = `package net
+import (
+"math"
+"math/rand/v2"
+"testing"
+)
+// Single rows do not use the tiles.
+func rows(a,b Tensor)[]float32{
+ var y []float32
+ m,k:=a.Shape[len(a.Shape)-2],a.Shape[len(a.Shape)-1]
+ step:=k*b.Shape[len(b.Shape)-1]
+ for i:=range len(a.Data)/k{
+ h:=0;if len(b.Data)>step{h=i/m}
+ y=append(y,matMul(Tensor{[]int{1,k},a.Data[i*k:][:k]},Tensor{[]int{k,step/k},b.Data[h*step:][:step]}).Data...)
+ }
+ return y
+}
+func TestDynamic(t *testing.T){
+ rng:=rand.New(rand.NewPCG(1,2))
+ for _,m:=range []int{1,3,4,5,15,16,17,18,31,35}{
+ for _,k:=range []int{1,20,255,256,257,600}{
+ for _,n:=range []int{1,15,16,17,31,32,45,64}{
+ for _,shared:=range []bool{false,true}{
+ a:=allocate[float32]([]int{2,m,k})
+ b:=allocate[float32]([]int{2,k,n})
+ if shared{b=allocate[float32]([]int{k,n})}
+ for i:=range a.Data{a.Data[i]=float32(rng.NormFloat64())}
+ for i:=range b.Data{b.Data[i]=float32(rng.NormFloat64())}
+ for _,special:=range []bool{false,true}{
+ if special{
+ a.Data[0],a.Data[len(a.Data)-1]=2e38,float32(math.Inf(1))
+ b.Data[0],b.Data[len(b.Data)-1]=2e38,-2e38
+ if k>1{a.Data[1]=-2e38;b.Data[n]=2e38}
+ a.Data[len(a.Data)/2]=float32(math.NaN())
+ }
+ want:=rows(a,b)
+ dirty:=make([]float32,len(want))
+ for i:=range dirty{dirty[i]=91}
+ ws:=workspace{free:map[int][][]float32{len(dirty):{dirty}},retained:len(dirty)}
+ got:=matMul(a,b,&ws)
+ if len(got.Data)!=len(want){t.Fatal("size")}
+ for i,v:=range got.Data{
+ if math.Float32bits(v)!=math.Float32bits(want[i])&&!(v!=v&&want[i]!=want[i]){t.Fatal(m,k,n,shared,special,i,v,want[i])}
+ }
+ }
+ }}}}
+}
+func TestBroadcast(t *testing.T){
+ rng:=rand.New(rand.NewPCG(3,4))
+ const m,n=17,33
+ for _,k:=range []int{1,13,14,117,118,300}{
+ fill:=func(shape ...int)Tensor{x:=allocate[float32](shape);for i:=range x.Data{x.Data[i]=float32(rng.NormFloat64());if i%5==0{x.Data[i]=math.Float32frombits(1<<31)}};return x}
+ for _,c:=range [][2]Tensor{{fill(m,k),fill(3,k,n)},{fill(2,1,m,k),fill(1,3,k,n)},{fill(1,m,k),fill(k,n)}}{
+ a,b:=c[0],c[1]
+ got:=matMul(a,b)
+ batch:=got.Shape[:len(got.Shape)-2]
+ for h:=range size(batch){
+ l:=offset(h,batch,a.Shape[:len(a.Shape)-2])*m*k
+ r:=offset(h,batch,b.Shape[:len(b.Shape)-2])*k*n
+ want:=rows(Tensor{[]int{m,k},a.Data[l:][:m*k]},Tensor{[]int{k,n},b.Data[r:][:k*n]})
+ for i,v:=range want{if math.Float32bits(got.Data[h*m*n+i])!=math.Float32bits(v){t.Fatal(k,got.Shape,h,i)}}
+ }
+ }
+ }
+}
+func TestZeroSign(t *testing.T){
+ a,b:=allocate[float32]([]int{32,64}),allocate[float32]([]int{64,40})
+ for i:=range a.Data{a.Data[i]=-1}
+ for _,v:=range matMul(a,b).Data{if math.Float32bits(v)!=0{t.Fatal(v)}}
+}
+func TestMismatch(t *testing.T){
+ for _,c:=range [][2][]int{{{64,64},{63,64}},{{2,64,64},{3,64,64}},{{64},{64,64}}}{
+ func(){
+ defer func(){if recover()==nil{t.Fatal("accepted",c)}}()
+ matMul(allocate[float32](c[0]),allocate[float32](c[1]))
+ }()
+ }
+}
+`

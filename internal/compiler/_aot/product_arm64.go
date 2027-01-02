@@ -20,34 +20,6 @@ func pack(t Tensor) {
 	copy(w, z)
 }
 
-func storeTile(y []float32, a, b, c, d archsimd.Float32x4, first bool) {
-	dst := (*[16]float32)(y)
-	var z archsimd.Float32x4
-	p, q, r, s := z, z, z, z
-	if !first {
-		p = archsimd.LoadFloat32x4(dst[:4])
-		q = archsimd.LoadFloat32x4(dst[4:8])
-		r = archsimd.LoadFloat32x4(dst[8:12])
-		s = archsimd.LoadFloat32x4(dst[12:])
-	}
-	p.Add(a).Store(dst[:4])
-	q.Add(b).Store(dst[4:8])
-	r.Add(c).Store(dst[8:12])
-	s.Add(d).Store(dst[12:])
-}
-
-// spread repeats each value of four rows across a vector. Broadcasting inside the tile would compete with its multiplications.
-func spread(dst *[256 * 16]float32, x []float32, k int) {
-	a, b, c, d := (*[256]float32)(x), (*[256]float32)(x[k:]), (*[256]float32)(x[2*k:]), (*[256]float32)(x[3*k:])
-	for l := range 256 {
-		lanes := (*[16]float32)(dst[l*16:])
-		archsimd.BroadcastFloat32x4(a[l]).Store(lanes[:4])
-		archsimd.BroadcastFloat32x4(b[l]).Store(lanes[4:8])
-		archsimd.BroadcastFloat32x4(c[l]).Store(lanes[8:12])
-		archsimd.BroadcastFloat32x4(d[l]).Store(lanes[12:])
-	}
-}
-
 func tiled(x, w, y []float32, m, k, n int) {
 	bulk := m &^ 3
 	if bulk > 0 {
@@ -84,7 +56,7 @@ func tiledRows(x, w, y []float32, m, k, n int) {
 		for first := 0; first < m; first += block {
 			last := min(first+block, m)
 			for i := first; i < last; i += 4 {
-				spread(&scratch[(i-first)/4], x[i*k+p:], k)
+				spread(&scratch[(i-first)/4], x[i*k+p:], k, 256)
 			}
 			for col := 0; col < n; col += panelWidth {
 				panel := (*[256 * panelWidth]float32)(w[col*k+p*panelWidth:])
