@@ -382,6 +382,21 @@ func (a *aotGenerator) node(i int, n *Node, shapeOutputs map[string]bool) {
 		}
 		args = append(args, fmt.Sprint(keep == 1), fmt.Sprint(noop == 1))
 		a.sources["axis"] = true
+	case "SimplifiedLayerNormalization":
+		types(1, 1)
+		check(a.opset == 14 && attr("axis", 2).I == -1 && attr("stash_type", 2).I == 1, "unsupported SimplifiedLayerNormalization")
+		eps := attr("epsilon", 1).F
+		check(eps > 0 && !math.IsInf(float64(eps), 0), "invalid epsilon")
+		shape = inputs[0].shape
+		check(shape == nil || len(shape) > 0, "SimplifiedLayerNormalization rank")
+		if scale := inputs[1].shape; scale != nil {
+			check(len(scale) == 1, "SimplifiedLayerNormalization scale rank")
+			if shape != nil {
+				width := shape[len(shape)-1]
+				check(width <= 0 || scale[0] <= 0 || width == scale[0], "SimplifiedLayerNormalization scale width")
+			}
+		}
+		args = append(args, fmt.Sprint(eps))
 	case "LayerNormalization":
 		check(integer("stash_type", 1) == 1, "unsupported LayerNormalization stash_type")
 		a.sources["broadcast"] = true
