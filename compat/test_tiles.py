@@ -33,7 +33,9 @@ class TestTiles(unittest.TestCase):
             subprocess.run(["go", "run", "./cmd/onnx2go", "generate", root / "test.onnx",
                             "--aot", "--output", root / "net"], check=True,
                            cwd=Path(__file__).resolve().parents[1])
-            self.assertTrue((root / "net/product_amd64.go").is_file())
+            product = (root / "net/product_amd64.go").read_text()
+            wide = product.split("func tiled64(", 1)[1].split("for ; i < m;", 1)[0]
+            self.assertEqual(wide.count("p == 0"), 1)
             code = (root / "net/model.go").read_text()
             self.assertEqual(code.count("pack(p.weights["), 4)
             self.assertEqual(code.count(":= packedProduct("), 4)
@@ -160,6 +162,25 @@ func TestPanelWidth(t *testing.T){
     }
    }
   }
+ }
+}
+func TestBlockStores(t *testing.T){
+ const m,k,n=8,768,192
+ x,w:=allocate[float32]([]int{m,k}),allocate[float32]([]int{k,n})
+ for i:=range m{
+  row:=x.Data[i*k:]
+  row[255],row[256],row[511],row[512]=1e10,-1e10,1,float32(i+1)
+ }
+ for j:=range n{
+  w.Data[255*n+j],w.Data[256*n+j],w.Data[511*n+j]=1,1,1
+  w.Data[512*n+j]=float32(j+1)
+ }
+ pack(w)
+ y:=make([]float32,m*n)
+ for i:=range y{y[i]=123}
+ tiled(x.Data,w.Data,y,m,k,n)
+ for i,v:=range y{
+  if v!=float32((i/n+1)*(i%n+1)){t.Fatal(i,v)}
  }
 }
 func TestOverwrite(t *testing.T){
