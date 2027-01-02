@@ -1,0 +1,35 @@
+package model
+
+import "context"
+
+func loopRows(ctx context.Context, trip, starts, ends, ids IntTensor, table Tensor) (Tensor, error) {
+	if err := ctx.Err(); err != nil {
+		return Tensor{}, err
+	}
+	require(len(trip.Shape) == 0 && len(trip.Data) == 1 && len(starts.Shape) == 1 && len(ends.Shape) == 1 && len(ids.Shape) == 1 && len(table.Shape) == 2, "invalid Loop inputs")
+	count := trip.Data[0]
+	rows, width := int64(table.Shape[0]), table.Shape[1]
+	require(count > 0 && count <= int64(len(starts.Data)) && count <= int64(len(ends.Data)) && width > 0 && count <= (1<<30)/int64(width), "invalid Loop bounds")
+	y := allocate[float32]([]int{int(count), width})
+	for i := range int(count) {
+		if err := ctx.Err(); err != nil {
+			return Tensor{}, err
+		}
+		lo, hi := starts.Data[i], ends.Data[i]
+		require(0 <= lo && lo < hi && hi <= int64(len(ids.Data)), "invalid Loop interval")
+		dst := y.Data[i*width:][:width]
+		for _, id := range ids.Data[lo:hi] {
+			if id < 0 {
+				id += rows
+			}
+			require(0 <= id && id < rows, "Loop index out of range")
+			for j, x := range table.Data[int(id)*width:][:width] {
+				dst[j] += x
+			}
+		}
+		for j := range dst {
+			dst[j] /= float32(hi - lo)
+		}
+	}
+	return y, nil
+}

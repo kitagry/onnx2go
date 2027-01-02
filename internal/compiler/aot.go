@@ -47,6 +47,7 @@ func generateAOT(raw []byte, dir string, override *string, opts aotOptions) (err
 	check(g != nil && len(g.Sparse) == 0 && len(m.Functions) == 0 && len(g.Outputs) > 0, "expected a dense graph with outputs")
 	a := aotGenerator{opset: aotOpset(m), values: map[string]aotValue{}, symbols: map[string]int{}, sources: map[string]bool{"base": true}}
 	if a.opset == 14 {
+		g, a.loops = rowLoops(g)
 		g = cumSumAxes(g)
 	}
 	a.generate(g, opts)
@@ -99,6 +100,7 @@ type aotValue struct {
 	shape []int
 }
 type aotGenerator struct {
+	loops      map[*Node]rowLoop
 	opset      int64
 	normalized map[string]bool
 	packed     map[string]bool
@@ -304,6 +306,8 @@ func (a *aotGenerator) emit(g *Graph, outputs []string, fused map[*Node]bool) {
 	for i, n := range g.Nodes {
 		if fused[n] {
 			a.emitLayerNorm(i, n)
+		} else if loop, ok := a.loops[n]; ok {
+			a.emitRowLoop(i, n, loop)
 		} else {
 			a.node(i, n, shapeOutputs, prefix[n])
 			if n.Op == "Shape" {
