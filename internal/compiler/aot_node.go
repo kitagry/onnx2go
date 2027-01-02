@@ -86,6 +86,62 @@ func (a *aotGenerator) node(i int, n *Node) {
 		check(ok && len(attrs) == 0, "invalid Constant")
 		a.define(n.Out[0], x)
 		return
+	case "BatchNormalization":
+		types(1, 1, 1, 1, 1)
+		if a.opset >= 14 {
+			check(integer("training_mode", 0) == 0, "unsupported BatchNormalization training mode")
+		}
+		if attrs["momentum"] != nil {
+			attr("momentum", 1)
+		}
+		epsilon := float32(1e-5)
+		if attrs["epsilon"] != nil {
+			epsilon = attr("epsilon", 1).F
+		}
+		check(epsilon > 0 && !math.IsInf(float64(epsilon), 0), "invalid BatchNormalization epsilon")
+		args = append(args, fmt.Sprint(epsilon))
+		shape = []int{0, 0}
+		if x := inputs[0].shape; x != nil {
+			check(len(x) == 2, "expected BatchNormalization matrix")
+			copy(shape, x)
+		}
+		for _, param := range inputs[1:] {
+			if d := param.shape; d != nil {
+				check(len(d) == 1 && (shape[1] <= 0 || d[0] <= 0 || shape[1] == d[0]), "BatchNormalization parameters")
+				if shape[1] <= 0 {
+					shape[1] = d[0]
+				}
+			}
+		}
+		for t, v := range a.constants {
+			if v.expr == inputs[4].expr {
+				for j := range int(t.Dims[0]) {
+					check(t.float(j) >= 0, "negative variance")
+				}
+				break
+			}
+		}
+	case "Flatten":
+		types(1)
+		check(integer("axis", 1) == 1, "unsupported Flatten axis")
+		x := inputs[0].shape
+		if x != nil {
+			check(len(x) > 0, "Flatten rank")
+			width, dynamic := 1, false
+			for _, d := range x[1:] {
+				if d <= 0 {
+					dynamic = true
+					continue
+				}
+				check(d <= (1<<30)/width, "oversized Flatten width")
+				width *= d
+			}
+			check(x[0] <= (1<<30)/width, "oversized Flatten tensor")
+			if dynamic {
+				width = 0
+			}
+			shape = []int{x[0], width}
+		}
 	case "Gemm":
 		types(1, 1, 1)
 		check(integer("transA", 0) == 0 && integer("transB", 0) == 1, "unsupported Gemm transpose at node %d", i)
@@ -386,6 +442,9 @@ func erfInputs(g *Graph) map[string]bool {
 		}
 		if n.Op == "Div" && len(n.In) == 2 {
 			sensitive[n.In[1]] = true
+		}
+		if n.Op == "BatchNormalization" && len(n.In) == 5 {
+			sensitive[n.In[4]] = true
 		}
 		strict := n.Op == "Pow" || n.Op == "Sqrt" || n.Op == "Equal" || n.Op == "LessOrEqual" || n.Op == "Cast"
 		for _, out := range n.Out {

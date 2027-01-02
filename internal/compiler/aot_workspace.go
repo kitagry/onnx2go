@@ -2,7 +2,7 @@ package compiler
 
 func usesWorkspace(op string) bool {
 	switch op {
-	case "Pow", "ReduceMean", "Add", "Mul", "Div", "MatMul", "Gemm", "Neg", "Erf", "LayerNormalization", "Transpose", "Softmax", "Split", "Concat", "Slice":
+	case "Pow", "ReduceMean", "Add", "Mul", "Div", "MatMul", "Gemm", "BatchNormalization", "Neg", "Erf", "LayerNormalization", "Transpose", "Softmax", "Split", "Concat", "Slice":
 		return true
 	}
 	return false
@@ -24,7 +24,7 @@ func bufferReleases(g *Graph) [][]string {
 			for _, out := range n.Out {
 				storage[out] = out
 			}
-		} else if len(n.In) > 0 && (n.Op == "Reshape" || n.Op == "Squeeze" || n.Op == "Unsqueeze") {
+		} else if len(n.In) > 0 && (n.Op == "Flatten" || n.Op == "Reshape" || n.Op == "Squeeze" || n.Op == "Unsqueeze") {
 			storage[n.Out[0]] = storage[n.In[0]]
 		}
 	}
